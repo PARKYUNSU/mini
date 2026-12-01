@@ -51,3 +51,22 @@ def test_rrf_merge_head_keeps_original_top():
     out, new = _rrf_merge_blocks(a, b, head=2)
     pos = [out.index(p) for p in ("2401.00001", "2401.00002", "2401.00003", "2401.00009")]
     assert pos[0] < pos[1] < min(pos[2], pos[3]) and new == ["2401.00009"]
+
+
+def test_fill_empty_slots(monkeypatch):
+    import core.graph.agent_nodes as an
+    import core.llm.doc_judge as dj
+    import core.llm.relevance_filter as rf
+    S = an._RAG_HIT_SEP
+    blk = lambda p: f"[논문 ID: {p}]\n[{p}] t{p}\n[초록] x"
+    monkeypatch.setattr(an, "_extract_english_rag_query_base", lambda q, c="", std=None: "std query")
+    monkeypatch.setattr(rf, "filter_relevant", lambda q, ctx, m: (ctx, "3→3"))
+    monkeypatch.setattr(dj, "judge_docs", lambda q, ctx: {1: "N", 2: "P", 3: "D"})
+    pool = S.join(blk(p) for p in ("2401.00001", "2401.00002", "2401.00003"))
+    kept = S.join(blk(p) for p in ("2401.00001", "2401.00002"))
+    search = lambda q: S.join(blk(p) for p in ("2401.00003", "2401.00007", "2401.00008", "2401.00009"))
+    out, info = an._fill_empty_slots("q", "orig", pool, kept, search, "m", want=3)
+    assert info["new"] == ["2401.00007", "2401.00008", "2401.00009"] and info["added"] == ["2401.00008"]  # N 빼고 빈자리 1
+    assert out.startswith(kept) and "2401.00007" not in out
+    full = S.join(blk(p) for p in ("2401.00001", "2401.00002", "2401.00003"))
+    assert an._fill_empty_slots("q", "orig", pool, full, search, "m", want=3) == (full, {"n": 3})  # 찬 문항은 그대로

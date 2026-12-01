@@ -92,8 +92,10 @@ from core.llm.conclusion_rewrite import brief_findings, mark_combo_claims, rewri
 from core.llm.item_rewrite import rewrite_items
 from core.llm.slot_fill import (
     dedupe_repeated_heads,
+    concl_body_check_active,
     drop_n_active,
     drop_n_cited,
+    drop_offbody_conclusion,
     fill_missing_slots,
     missing_ids,
     slot_fill_active,
@@ -547,6 +549,57 @@ def _rrf_merge_blocks(primary: str, extra: str, *, cap: int = 20, k: int = 60, h
     if not order:
         return primary, []
     return _RAG_HIT_SEP.join(best[kk][2] for kk in order), [kk for kk in order if kk not in orig]
+
+
+def query_fill_active() -> bool:
+    return os.getenv("RAG_QUERY_MERGE_FILL", "0").strip() == "1"
+
+
+def _fill_empty_slots(question: str, rag_query: str, pool: str, kept: str, search, model: str,
+                      session_ctx: str = "", want: int = 5) -> tuple[str, dict]:
+    """빈자리 채우기 (RAG_QUERY_MERGE_FILL, 12-01 P3 3차). 원래 15편 → 9B 거르기 결과가 ``want`` 편 미만일 때만
+    표준 용어 검색어(+ESG 별칭)로 다시 찾아, 원래 15편에 없던 새 후보만 따로 거르고 27B 로 판정해 D · P 를 빈자리 수만큼 뒤에 붙인다.
+    합치기 1 · 2차는 5편이 찬 문항에서 원래 논문을 밀어냈다(golden 4→8 · 7) — 찬 문항은 아무것도 안 바꾼다."""
+    from core.llm.citation_fix import number_context_papers
+    from core.llm.doc_judge import judge_docs
+    from core.llm.relevance_filter import filter_relevant
+
+    def blocks(ctx: str) -> list[str]:
+        ctx = (ctx or "").strip()
+        if not ctx or ctx.startswith(("관련 문서 없음", "검색 오류")):
+            return []
+        return [b.strip() for b in ctx.split(_RAG_HIT_SEP) if b.strip()]
+
+    def key(b: str) -> str:
+        m = _PID_IN_BLOCK.search(b)
+        return m.group(1) if m else b[:80]
+
+    have = blocks(kept)
+    info: dict = {"n": len(have)}
+    if len(have) >= want:
+        return kept, info
+    std_q = expand_esg_aliases(question, _extract_english_rag_query_base(question, session_ctx, std=True))
+    info["query"] = std_q
+    if not std_q or std_q == rag_query:
+        return kept, info
+    seen = {key(b) for b in blocks(pool)} | {key(b) for b in have}
+    new = [b for b in blocks(search(std_q)) if key(b) not in seen]
+    info["new"] = [key(b) for b in new]
+    if not new:
+        return kept, info
+    ctx, st = filter_relevant(question, _RAG_HIT_SEP.join(new), model)
+    info["filter"] = st
+    cand = [] if st == "없음" else blocks(ctx)
+    if not cand:
+        return kept, info
+    numbered, ids = number_context_papers(_RAG_HIT_SEP.join(cand))
+    labels = judge_docs(question, numbered)
+    info["labels"] = {ids.get(n, str(n)): v for n, v in (labels or {}).items()}
+    if not labels:
+        return kept, info
+    add = [cand[n - 1] for n in sorted(labels) if labels[n] in ("D", "P") and 1 <= n <= len(cand)][:want - len(have)]
+    info["added"] = [key(b) for b in add]
+    return (_RAG_HIT_SEP.join(have + add) if add else kept), info
 
 
 def _merge_rag_blocks(primary: str, extras: list[str], *, per_extra: int = 2) -> str:
@@ -1492,6 +1545,14 @@ def direct_answer_node(state: AgentState, *, config: RunnableConfig) -> dict:
                         _pool = rag_context
                         rag_context, _rf_pre = filter_relevant(user_request, rag_context, RAG_ANSWER_MODEL)
                         print(f"[DEBUG] DirectAnswer: 관련 문서 거르기(자르기 앞) = {_rf_pre}")
+                        if query_fill_active():  # 5편 이상이면 아무 호출 없이 그대로 돌아온다
+                            # 거른 결과가 5편 미만일 때만 표준 용어 검색 후보로 빈자리를 채운다 (RAG_QUERY_MERGE_FILL, 12-01 P3 3차)
+                            rag_context, _fill = _fill_empty_slots(
+                                user_request, rag_query, _pool, rag_context,
+                                lambda q: rag.search(q, top_k=top_k, session_context=_recent_ctx, wants_depth=wants_depth,
+                                                     name_query=user_request),
+                                RAG_ANSWER_MODEL, session_ctx=_recent_ctx)
+                            rag_trace.mark(chat_id, "query_fill", **_fill)
                         # 5편이 안 되면 찾은 문서로 검색어를 다시 써 빈 칸을 채운다 (RAG_QUERY_REFORM, docs/experiments/query_reform_1105)
                         if os.getenv("RAG_QUERY_REFORM", "0").strip() == "1":
                             rag_trace.mark(chat_id, "select_first", filter=_rf_pre, ids=rag_trace.paper_ids(rag_context))
@@ -1829,6 +1890,10 @@ def direct_answer_node(state: AgentState, *, config: RunnableConfig) -> dict:
                 if _dn:
                     answer, _ = renumber_body_items(answer)
                     rag_trace.mark(chat_id, "drop_n", n=_dn)
+            if concl_body_check_active() and _agg_slots and _agg in ("a", "b"):  # 본론에 없는 문서 이름을 말하는 결론 문장 (12-01 P3 D03)
+                answer, _cd = drop_offbody_conclusion(answer, rag_context, user_request)
+                if _cd:
+                    rag_trace.mark(chat_id, "concl_body", dropped=len(_cd))
             if _agg_slots and _agg == "c":
                 answer, _ = strip_no_doc_ids(answer)
             if _conds:
@@ -1838,7 +1903,7 @@ def direct_answer_node(state: AgentState, *, config: RunnableConfig) -> dict:
                     rag_trace.mark(chat_id, "cond_terms", n=_ct)
             # 알려진 잘못된 음차 · 항목 제목 (RAG_TERM_FIX, term_fix_1118)
             if term_fix_active():
-                answer, _tf = fix_terms(answer)
+                answer, _tf = fix_terms(answer, rag_context)
                 answer, _it = fix_item_titles(answer, rag_context)
                 rag_trace.mark(chat_id, "term_fix", terms=_tf, titles=_it)
             if os.getenv("RAG_COMBO_NOTE", "0").strip() == "1":  # 결론의 결합 · 병행 효과 주장 표시 (concl_check_1125 §6, 5차 피드백 U2)

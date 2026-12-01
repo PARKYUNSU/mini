@@ -65,6 +65,14 @@ _TERMS = [
     (re.compile(r"회고율"), "재현율"),
     (re.compile(r"벤처러"), "벤치마크 도구"),  # bencher (12-01 P3 W06) — 받침 없음끼리라 조사 그대로
     (re.compile(r"(?<![A-Za-z0-9-])benchers?(?![A-Za-z0-9-])"), "벤치마크 도구"),
+    # 12-01 P3 2차 피드백 — D06 hypernym/hyponym 음차("하이퍼니미/하이니미" · "하이퍼니 /하이니"), D01 hyperedge 음차
+    (re.compile(r"하이퍼니(?:미|임|머)?\s*/\s*하이(?:포)?니(?:미|임|머)?"), "상위어/하위어"),
+    (re.compile(r"하이퍼니미|하이퍼님|하이퍼니(?![가-힣])"), "상위어"), (re.compile(r"하이포니미|하이포님|하이니미"), "하위어"),
+    (re.compile(r"(?<![A-Za-z0-9-])hypernym(?:y|s)?(?![A-Za-z0-9-])"), "상위어"),
+    (re.compile(r"(?<![A-Za-z0-9-])hyponym(?:y|s)?(?![A-Za-z0-9-])"), "하위어"),
+    (re.compile(r"하이라드"), "하이퍼엣지"), (re.compile(r"(?<![A-Za-z0-9-])hyperedges?(?![A-Za-z0-9-])"), "하이퍼엣지"),
+    # 'Llama-3.1;70B' — 코퍼스 초록 원문이 이렇게 깨져 있다(W10, 2406.12624 arXiv 초록 추출) → 모델 크기 앞 ';' 는 공백
+    (re.compile(r"(?<=[A-Za-z0-9.]);(?=\d+(?:\.\d+)?[BM]\b)"), " "),
     (re.compile(r"(?<![가-힣])라이터(?=들|에게|[가는를와의도로]|[^가-힣]|$)"), "평가자"),  # rater — 받침 없음 = 평가자
     (re.compile(r"메타\s?클래(?:서퍼|시파이어|시퍼)"), "메타 분류기"),
     (re.compile(r"(?<![A-Za-z0-9-])meta-classifiers?(?![A-Za-z0-9-])"), "메타 분류기"),
@@ -88,10 +96,17 @@ def term_fix_active() -> bool:
     return os.getenv("RAG_TERM_FIX", "0").strip() == "1"
 
 
-def fix_terms(answer: str) -> tuple[str, int]:
+# 'Bencher' 를 '벤처'로 옮긴 꼴 — 일반어 벤처(기업 · 투자)와 같아 컨텍스트에 Bencher 가 있을 때만 (12-01 P3 W06 "자동 LLM 벤처")
+_VENTURE = re.compile(r"벤처(?!러|\s*(?:기업|캐피[털탈]|투자|회사|창업|붐|업계|생태계))")
+
+
+def fix_terms(answer: str, source: str = "") -> tuple[str, int]:
     n = 0
     for pat, rep in _TERMS:
         answer, k = pat.subn(rep, answer or "")
+        n += k
+    if re.search(r"(?<![A-Za-z])[Bb]encher", source or ""):
+        answer, k = _VENTURE.subn("벤치마크 도구", answer)
         n += k
     return answer, n
 

@@ -147,3 +147,53 @@ def drop_n_cited(answer: str, labels: dict[int, str], doc_ids: dict[int, str]) -
         n += len(sents) - len(ks)
         tail = tail[:c.end()] + " ".join(ks)
     return (answer[:span[0]] + "\n".join(keep) + tail, n) if n else (answer, 0)
+
+
+def concl_body_check_active() -> bool:
+    return os.getenv("RAG_CONCL_BODY_CHECK", "0").strip() == "1"
+
+
+_REF_TITLE_LINE = re.compile(r"\[(\d{4}\.\d{4,5})(?:v\d+)?\]\s*([^\n]+)")
+_LATIN_RUN = re.compile(r"[A-Za-z][A-Za-z0-9\-]*(?:[ \t]+[A-Za-z][A-Za-z0-9\-]*)*")
+_COMMON_W = {"the", "of", "and", "for", "a", "an", "in", "on", "with", "to", "via", "using", "by", "from", "llm", "llms",
+             "rag", "ai", "data", "model", "models", "large", "language", "retrieval", "generation", "augmented",
+             "learning", "based", "evaluation", "framework", "approach", "method", "system", "systems", "study"}
+
+
+def _named_tokens(words: list[str]) -> list[str]:
+    """두 낱말 이어진 구(일반어 둘은 빼고) + 홀로 선 고유 표기(DQSOps · ConceptE · 숫자 섞인 이름)."""
+    out = [f"{a} {b}" for a, b in zip(words, words[1:]) if not (a.lower() in _COMMON_W and b.lower() in _COMMON_W)]
+    out += [w for w in words if w.lower() not in _COMMON_W and (re.search(r"[a-z][A-Z]|[A-Z]{2,}[a-z]|\d", w) or (w.isupper() and len(w) >= 3))]
+    return out
+
+
+def drop_offbody_conclusion(answer: str, numbered_context: str, question: str = "") -> tuple[str, list[str]]:
+    """결론 문장이 본론에 남지 않은 문서(무관 판정으로 지운 항목 등)의 이름을 말하면 그 문장을 지운다 (12-01 P3 D03:
+    본론에 없는 'IBM Data Quality Toolkit' 을 결론이 근거로 씀). 영어 이름만 본다 — 한국어로 옮긴 이름('매칭·머지')은 못 잡는다.
+    ``(답, 지운 문장)``."""
+    span = _body_span(answer)
+    if not span:
+        return answer, []
+    body = answer[span[0]:span[1]]
+    tail = answer[span[1]:]
+    c = _find("결론", tail)
+    if not c:
+        return answer, []
+    in_body = {re.sub(r"v\d+$", "", p) for p in _CITED.findall(body)}
+    off = [t.lower() for p, t in _REF_TITLE_LINE.findall(numbered_context or "") if p not in in_body]
+    if not off:
+        return answer, []
+    seen = (body + " " + (question or "")).lower()
+    concl, ext = tail[c.end():], ""
+    if "📎" in concl:  # DB 밖 목록은 결론이 아니다
+        k = concl.index("📎")
+        concl, ext = concl[:k], concl[k:]
+    sents = re.split(r"(?<=[.!?。\]])\s+(?=\S)", concl)
+    keep, drop = [], []
+    for s in sents:
+        toks = [t for run in _LATIN_RUN.findall(s) for t in _named_tokens(run.split())]
+        bad = [t for t in toks if t.lower() not in seen and any(t.lower() in o for o in off)]
+        (drop if bad else keep).append(s)
+    if not drop:
+        return answer, []
+    return answer[:span[1]] + tail[:c.end()] + " ".join(keep).rstrip() + ("\n" + ext.lstrip() if ext else ""), drop

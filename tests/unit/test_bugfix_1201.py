@@ -35,3 +35,25 @@ def test_bencher_term():
     assert fix_terms("벤처러의 성능이 급격히")[0] == "벤치마크 도구의 성능이 급격히"
     assert fix_terms("an LLM bencher")[0] == "an LLM 벤치마크 도구"
     assert fix_terms("Automatic LLM Bencher")[1] == 0
+
+
+def test_terms_p3_round2():
+    assert fix_terms("하이퍼니미/하이니미 관계")[0] == "상위어/하위어 관계"
+    assert fix_terms("하이퍼니 /하이니 관계 · 하이퍼니 엔티티")[0] == "상위어/하위어 관계 · 상위어 엔티티"
+    assert fix_terms("최적의 하이라드를 선택")[0] == "최적의 하이퍼엣지를 선택"
+    assert fix_terms("GPT-4 Turbo, Llama‑3.1;70B, Llama-3;70B")[0] == "GPT-4 Turbo, Llama‑3.1 70B, Llama-3 70B"
+    assert fix_terms("자동 LLM 벤처는", "Automatic LLM Bencher")[0] == "자동 LLM 벤치마크 도구는"
+    assert fix_terms("벤처 기업 투자", "Automatic LLM Bencher")[0] == "벤처 기업 투자"
+    assert fix_terms("자동 LLM 벤처는")[0] == "자동 LLM 벤처는"  # 컨텍스트에 Bencher 없으면 그대로
+
+
+def test_drop_offbody_conclusion():
+    from core.llm.slot_fill import drop_offbody_conclusion
+    ctx = ("[문서 1]\n[2403.00526] Data Quality Assessment: Challenges\n[초록] x\n"
+           "[문서 2]\n[2108.05935] Data Quality Toolkit: Automatic assessment\n[초록] y")
+    a = ("<b>서론</b>\nx\n\n<b>본론</b>\n1. Data Quality Assessment (관련 연구): 다섯 측면. [2403.00526]\n\n<b>결론</b>\n"
+         "따라서 직접 연구는 없지만, 위 관련 연구가 가장 가깝습니다. IBM Data Quality Toolkit이 품질을 평가한다. 📎 DB 밖")
+    out, d = drop_offbody_conclusion(a, ctx, "마스터 데이터 품질 지표")
+    assert len(d) == 1 and "Toolkit" not in out and "가장 가깝습니다." in out and "📎 DB 밖" in out
+    ok = a.replace("IBM Data Quality Toolkit이", "Data Quality Assessment 가")
+    assert drop_offbody_conclusion(ok, ctx)[1] == []
