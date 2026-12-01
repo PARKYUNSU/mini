@@ -53,9 +53,14 @@ _DOC_LIST = re.compile(r"\[\s*문서\s*(\d{1,2}(?:\s*(?:·|,|및|와|과|/)\s*(?
 _DOC_TAIL = re.compile(r"\[\s*문서\s*(\d{1,2})\s*\]((?:\s*·\s*\d{1,2}(?!\d|\.\d))+)")
 
 
+# `[문서 2]와 3에서` — 결론 다시 쓰기가 쓴 꼴 (12-01 P2 D03). 뒤가 조사 · 공백 · 부호일 때만 ('[문서 1]과 2편' 은 둔다)
+_DOC_TAIL_KO = re.compile(r"\[\s*문서\s*(\d{1,2})\s*\]((?:\s*(?:와|과|및|,)\s*\d{1,2}(?![\d.])(?=\s|$|[,.)\]]|에서|에|의|은|는|이|가|을|를|도))+)")
+
+
 def _split_doc_lists(answer: str) -> str:
     tags = lambda s: "".join(f"[문서 {n}]" for n in re.findall(r"\d{1,2}", s))
     answer = _DOC_LIST.sub(lambda m: tags(m.group(1)), answer)
+    answer = _DOC_TAIL_KO.sub(lambda m: tags(m.group(1) + m.group(2)), answer)
     return _DOC_TAIL.sub(lambda m: tags(m.group(1) + m.group(2)), answer)
 
 
