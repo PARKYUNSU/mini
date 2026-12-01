@@ -25,6 +25,63 @@ SCHEMA = {"type": "object", "properties": {"조건": {"type": "array", "items": 
     "required": ["조건"]}
 
 
+# --- 대상 범위 · 찾는 종류 (RAG_COND_KIND, 12-01 P3) ---
+# 추천형 👎 공통 원인이 "질문이 찾는 종류 ≠ 후보 종류"(D03 마스터 데이터 ↔ ML 데이터 품질 · G06 데이터셋 ↔ 프레임워크 ·
+# H18 평가 프레임워크 ↔ 파이프라인 탐색 도구). 두 종류를 조건으로 뽑고, 다루지 않은 D 문서는 P 로 내린다.
+KIND_TYPES = ("대상 범위", "찾는 종류")
+_KIND_RULE = """
+추가 조건 종류 두 가지도 뽑는다.
+- "대상 범위": 질문이 다루는 데이터 · 대상이 일반 주제보다 좁게 정해져 있을 때 그 말(예: 마스터 데이터, 공시 기준 항목). 질문에 쓰인 말 그대로.
+- "찾는 종류": 질문이 추천 · 방법을 물을 때 찾는 산출물의 종류 — 데이터셋 · 모델 · 지표 · 도구 · 프레임워크 · 벤치마크 중 질문에 쓰인 말 하나.
+"대상 범위" 를 다룬 논문은 바로 그 대상을 연구한 논문이다(비슷한 다른 대상은 아니다 — 예: 머신러닝 학습 데이터는 마스터 데이터가 아니다).
+"찾는 종류" 를 다룬 논문은 그 종류의 산출물을 내놓거나 평가한 논문이다(예: 데이터셋을 찾는데 프레임워크 · 시스템을 낸 논문은 아니고, 평가 프레임워크를 찾는데 파이프라인 탐색 · 최적화 도구는 아니다)."""
+
+
+# 12-01 P3 사람 판정 보완: '찾는 종류' 는 이 목록만(27B 가 사례 · 방법 · 논문 · 연구 같은 값도 뽑았다),
+# '비교 대상' 은 질문에 비교 표현이 있을 때만(D01 'GRI·ISSB 간 항목을 연결' 을 비교로 뽑았다 · W10 '사람 라벨과 일치율')
+SEEK_KINDS = ("데이터셋", "모델", "지표", "도구", "프레임워크", "벤치마크")
+_CMP_HINT = re.compile(r"비교|차이|달라|다른\s*(?:점|거)|vs\.?|어느\s*(?:쪽|게|것)|중(?:에)?\s*(?:뭐|어떤|어느)|더\s*(?:나아|낫|좋)")
+
+
+def refine_kind_conds(question: str, conds: list[dict] | None) -> list[dict] | None:
+    """RAG_COND_KIND 일 때만 부른다. 찾는 종류는 SEEK_KINDS 낱말로 줄이고 없으면 버림, 비교 표현 없는 질문의 비교 대상은 버림."""
+    if conds is None:
+        return None
+    out = []
+    for c in conds:
+        t, v = c.get("종류"), (c.get("값") or "").strip()
+        if t == "찾는 종류":
+            hit = next((k for k in SEEK_KINDS if k in v), None)
+            if not hit:
+                continue
+            c = {**c, "값": hit}
+        elif t == "비교 대상" and not _CMP_HINT.search(question or ""):
+            continue
+        out.append(c)
+    return out
+
+
+def cond_kind_active() -> bool:
+    return os.getenv("RAG_COND_KIND", "0").strip() == "1"
+
+
+def _schema() -> dict:
+    if not cond_kind_active():
+        return SCHEMA
+    s = json.loads(json.dumps(SCHEMA))
+    s["properties"]["조건"]["items"]["properties"]["종류"]["enum"] += list(KIND_TYPES)
+    return s
+
+
+def demote_by_kind(labels: dict[int, str], conds: list[dict] | None) -> tuple[dict[int, str], list[int]]:
+    """대상 범위 · 찾는 종류 조건을 다루지 않은 D 문서를 P 로. 반환: (라벨, 내린 문서 번호)."""
+    kinds = [c for c in conds or [] if c.get("종류") in KIND_TYPES and c.get("값", "").strip() not in _GENERIC]
+    if not labels or not kinds:
+        return labels, []
+    down = [n for n, lab in labels.items() if lab == "D" and any(n not in (c.get("다룬 논문") or []) for c in kinds)]
+    return {n: ("P" if n in down else lab) for n, lab in labels.items()}, down
+
+
 def cond_keep_active() -> bool:
     return os.getenv("RAG_COND_KEEP", "0").strip() == "1"
 
@@ -44,16 +101,17 @@ def judge_conditions(question: str, rag_context: str) -> list[dict] | None:
     try:
         r = requests.post(f"{kw['base_url']}/api/chat", json={
             "model": os.getenv("RAG_DOC_JUDGE_MODEL", "qwen3.6:27b-q4_K_M"), "stream": False, "think": False,
-            "format": SCHEMA, "keep_alive": kw["keep_alive"], "options": {"temperature": 0, "num_ctx": 8192},
-            "messages": [{"role": "user", "content": PROMPT.format(q=question, docs=docs)}]}, timeout=120)
+            "format": _schema(), "keep_alive": kw["keep_alive"], "options": {"temperature": 0, "num_ctx": 8192},
+            "messages": [{"role": "user", "content": PROMPT.format(q=question, docs=docs) + (_KIND_RULE if cond_kind_active() else "")}]}, timeout=120)
         conds = json.loads(r.json()["message"]["content"])["조건"]
     except Exception as e:  # noqa: BLE001 — 실패하면 조건 처리 없이 간다
         print(f"[WARN] cond_keep 실패: {e}")
         return None
     nums = {n for n, _ in blocks}
     # 질문에 그대로 있는 값만 (지어낸 조건 막기)
-    return [{**c, "다룬 논문": [k for k in c["다룬 논문"] if k in nums]} for c in conds
-            if c.get("값") and all(w in question for w in re.split(r"\s*[·,/]\s*|\s+", c["값"].strip()) if w)]
+    out = [{**c, "다룬 논문": [k for k in c["다룬 논문"] if k in nums]} for c in conds
+           if c.get("값") and all(w in question for w in re.split(r"\s*[·,/]\s*|\s+", c["값"].strip()) if w)]
+    return refine_kind_conds(question, out) if cond_kind_active() else out
 
 
 _GENERIC = {"보고서", "문서", "논문", "데이터", "텍스트", "자료", "글", "연구", "기업"}  # 혼자서는 한정 조건이 아님(W01 '보고서' · G08 '기업')
@@ -161,8 +219,9 @@ def judge_docs_and_conditions(question: str, rag_context: str):
     try:
         r = requests.post(f"{kw['base_url']}/api/chat", json={
             "model": os.getenv("RAG_DOC_JUDGE_MODEL", "qwen3.6:27b-q4_K_M"), "stream": False, "think": False,
-            "format": SCHEMA, "keep_alive": kw["keep_alive"], "options": {"temperature": 0, "num_ctx": 8192},
-            "messages": [{"role": "user", "content": DOC_PROMPT.format(q=question, docs=docs) + _COND_TAIL}]},
+            "format": _schema(), "keep_alive": kw["keep_alive"], "options": {"temperature": 0, "num_ctx": 8192},
+            "messages": [{"role": "user", "content": DOC_PROMPT.format(q=question, docs=docs) + _COND_TAIL
+                          + (_KIND_RULE if cond_kind_active() else "")}]},
             timeout=150)
         conds = json.loads(r.json()["message"]["content"])["조건"]
     except Exception as e:  # noqa: BLE001
@@ -171,6 +230,8 @@ def judge_docs_and_conditions(question: str, rag_context: str):
     idx2num = {i: n for i, (n, _) in enumerate(blocks, 1)}
     conds = [{**c, "다룬 논문": [idx2num[k] for k in c.get("다룬 논문", []) if k in idx2num]} for c in conds
              if c.get("값") and all(w in question for w in re.split(r"\s*[·,/]\s*|\s+", c["값"].strip()) if w)]
+    if cond_kind_active():
+        conds = refine_kind_conds(question, conds)
     if struct:
         task = judge_task(question, rag_context)
         labels = combine_struct(task, conds) if task else judge_docs(question, rag_context)

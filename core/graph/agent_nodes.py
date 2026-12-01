@@ -32,9 +32,12 @@ from core.config.agent_config import (
     resolve_agent_tool_py,
 )
 from core.llm.code_extract import extract_python_code
+from core.llm.esg_alias import esg_alias_active, expand_esg_aliases
 from core.llm.cond_keep import (
     add_missing_to_intro,
     cond_keep_active,
+    cond_kind_active,
+    demote_by_kind,
     judge_conditions,
     judge_docs_and_conditions,
     keep_terms_note,
@@ -496,6 +499,56 @@ User question:
     return got if len(got) == 2 else []
 
 
+def query_merge_active() -> bool:
+    return os.getenv("RAG_QUERY_MERGE", "0").strip() == "1"
+
+
+def query_merge_head() -> int:
+    """원래 검색 상위 몇 편을 앞에 고정할지 (RAG_QUERY_MERGE_HEAD). 0 이면 순수 RRF — 12-01 측정에서 새 논문이
+    상위 5 자리를 밀어 golden 누락 4→8 이라, 5 면 새 논문은 원래 상위 5 뒤에만 붙는다."""
+    try:
+        return max(0, int(os.getenv("RAG_QUERY_MERGE_HEAD", "0")))
+    except ValueError:
+        return 0
+
+
+def _rrf_merge_blocks(primary: str, extra: str, *, cap: int = 20, k: int = 60, head: int = 0) -> tuple[str, list[str]]:
+    """원래 검색 블록과 표준 용어 검색 블록을 순위 융합(RRF)으로 합친다 (RAG_QUERY_MERGE, 12-01 P3).
+
+    점수가 같으면 원래 검색이 앞. 두 검색이 다 찾은 논문이 올라간다. ``head`` 편은 원래 순서대로 맨 앞에 고정.
+    ``(합친 컨텍스트, 새로 들어온 논문 ID)``.
+    """
+    def blocks(ctx: str) -> list[str]:
+        ctx = (ctx or "").strip()
+        if not ctx or ctx.startswith(("관련 문서 없음", "검색 오류")):
+            return []
+        return [b.strip() for b in ctx.split(_RAG_HIT_SEP) if b.strip()]
+
+    def key(b: str) -> str:
+        m = _PID_IN_BLOCK.search(b)
+        return m.group(1) if m else b[:80]
+
+    score: dict[str, float] = {}
+    first: dict[str, tuple[int, int, str]] = {}
+    for src, bl in ((0, blocks(primary)), (1, blocks(extra))):
+        for r, b in enumerate(bl):
+            kk = key(b)
+            if (src, kk) in first:
+                continue
+            first[(src, kk)] = (src, r, b)
+            score[kk] = score.get(kk, 0.0) + 1.0 / (k + r + 1)
+    best: dict[str, tuple[int, int, str]] = {}
+    for (src, kk), v in first.items():
+        if kk not in best or v[:2] < best[kk][:2]:
+            best[kk] = v
+    fixed = list(dict.fromkeys(key(b) for b in blocks(primary)))[:head]
+    order = (fixed + [kk for kk in sorted(score, key=lambda kk: (-score[kk], best[kk][0], best[kk][1])) if kk not in fixed])[:cap]
+    orig = {key(b) for b in blocks(primary)}
+    if not order:
+        return primary, []
+    return _RAG_HIT_SEP.join(best[kk][2] for kk in order), [kk for kk in order if kk not in orig]
+
+
 def _merge_rag_blocks(primary: str, extras: list[str], *, per_extra: int = 2) -> str:
     """각 대상 검색 상위 ``per_extra`` 블록을 앞에, 원래 검색 블록을 뒤에 — 같은 논문은 한 번만."""
     seen: set[str] = set()
@@ -716,7 +769,7 @@ def _extract_english_rag_query(user_request: str, session_context: str = "") -> 
     return _extract_english_rag_query_base(user_request, session_context)
 
 
-def _extract_english_rag_query_base(user_request: str, session_context: str = "") -> str:
+def _extract_english_rag_query_base(user_request: str, session_context: str = "", std: bool | None = None) -> str:
     """
     Chroma 검색 직전: 질문을 3~5개 영어 핵심 키워드로 압축.
     LLM 출력이 비정상이면 원문을 그대로 반환(안전 폴백).
@@ -725,8 +778,12 @@ def _extract_english_rag_query_base(user_request: str, session_context: str = ""
     if not req:
         return req
     # "RAG" 가 프롬프트에 있으면 질문에 없어도 검색어에 rag retrieval 이 붙는다 — 빼 봤지만 기각 (docs/experiments/query_norag_1027)
+    if std is None:  # 12-01 P3: 일상어 → 분야 표준 학술 용어 + 동의어. 합치기(RAG_QUERY_MERGE)는 std=True 로 따로 부른다
+        std = os.getenv("RAG_QUERY_STD_TERMS", "0").strip() == "1"
+    std_rule = ("Use the standard technical terms researchers put in paper titles for this problem "
+                "(e.g. 'taxonomy expansion' rather than 'adding a concept to an ontology'), and add 1-2 common synonyms.\n") if std else ""
     prompt = f"""Extract 3-5 core English search keywords for academic RAG retrieval.
-Return ONLY one comma-separated line in English.
+{std_rule}Return ONLY one comma-separated line in English.
 No Korean, no explanations, no numbering.
 
 User question:
@@ -759,7 +816,7 @@ Recent context:
             continue
         if k not in out:
             out.append(k)
-        if len(out) >= 5:
+        if len(out) >= (7 if std else 5):
             break
     if len(out) < 3:
         # 로컬 모델은 쉼표 없이 공백으로만 이어 쓰는 경우가 많다 (2026-10-08 재현 6/6). 그 한 덩어리는
@@ -769,7 +826,7 @@ Recent context:
         if len(words) >= 3:
             return " ".join(words[:_RAG_QUERY_MAX_WORDS]).lower()
         return req
-    return ", ".join(out[:5])
+    return ", ".join(out[:7 if std else 5])
 
 
 _RAG_QUERY_MAX_WORDS = 12
@@ -1314,6 +1371,8 @@ def direct_answer_node(state: AgentState, *, config: RunnableConfig) -> dict:
             # 두 턴 전 주제로 검색어를 만들었다(followup_v2_1115 dev 5/5)
             _recent_ctx = session.get_recent_context(max_turns=query_hist_turns()) if _hist_ok else ""
             rag_query = _extract_english_rag_query(user_request, session_context=_recent_ctx)
+            if esg_alias_active():  # ISSB ↔ IFRS S1·S2 등 기준 별칭을 검색어에 (RAG_ESG_ALIAS, 12-01 P3)
+                rag_query = expand_esg_aliases(user_request, rag_query)
             rag_trace.mark(chat_id, "query", query=rag_query, history=bool(_recent_ctx))
             if prefer_single_hit:
                 top_k = max(RAG_TOP_K * 4, 10) if wants_depth else RAG_TOP_K
@@ -1388,6 +1447,15 @@ def direct_answer_node(state: AgentState, *, config: RunnableConfig) -> dict:
                         name_query=user_request,
                     )
                     _da_trace("after rag.search()", f"len={len(rag_context)}")
+                    if query_merge_active() and not prefer_single_hit:
+                        # 원래 검색 결과는 두고 표준 용어 검색어(+ESG 별칭)로 찾은 후보를 합쳐 거르기에 넣는다 (RAG_QUERY_MERGE, 12-01 P3)
+                        _std_q = expand_esg_aliases(user_request, _extract_english_rag_query_base(user_request, session_ctx, std=True))
+                        _new: list[str] = []
+                        if _std_q and _std_q != rag_query:
+                            _std_ctx = rag.search(_std_q, top_k=top_k, session_context=session_ctx, wants_depth=wants_depth,
+                                                  name_query=user_request)
+                            rag_context, _new = _rrf_merge_blocks(rag_context, _std_ctx, head=query_merge_head())
+                        rag_trace.mark(chat_id, "query_merge", query=_std_q, added=_new)
                 if _topics:  # 위 RAG_TOPIC_SPLIT
                     _per_topic = [
                         rag.search(t, top_k=top_k, session_context="", wants_depth=False, name_query=t)
@@ -1546,6 +1614,9 @@ def direct_answer_node(state: AgentState, *, config: RunnableConfig) -> dict:
                         if cond_promote_active() and _doc_labels:  # 운영 N 을 조건부로 P 로 (RAG_COND_PROMOTE, .cron/work_1127e)
                             _doc_labels, _up = promote_by_conditions(user_request, rag_context, _doc_labels, _conds)
                             rag_trace.mark(chat_id, "cond_promote", promoted=_up)
+                        if cond_kind_active() and _doc_labels:  # 대상 범위 · 찾는 종류를 안 다룬 D 는 P 로 (RAG_COND_KIND, 12-01 P3)
+                            _doc_labels, _dn_kind = demote_by_kind(_doc_labels, _conds)
+                            rag_trace.mark(chat_id, "cond_kind", demoted=_dn_kind)
                     if _doc_labels is None:
                         _doc_labels = judge_docs(user_request, rag_context)
                 if _doc_labels:

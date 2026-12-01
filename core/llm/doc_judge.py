@@ -321,9 +321,10 @@ def cond_promote_active() -> bool:
 
 def promote_labels(labels: dict[int, str], conds: list[dict], fs: dict[int, str]) -> dict[int, str]:
     """운영 N · fs P · 일반 명사 아닌 조건 하나 이상 다룸 → P. 나머지는 운영 라벨 그대로."""
-    from core.llm.cond_keep import _GENERIC
+    from core.llm.cond_keep import _GENERIC, KIND_TYPES
 
-    cov = {n for c in conds or [] if c.get("값", "").strip() not in _GENERIC for n in c.get("다룬 논문") or []}
+    cov = {n for c in conds or [] if c.get("값", "").strip() not in _GENERIC and c.get("종류") not in KIND_TYPES  # 종류 조건은 승격 근거 아님(RAG_COND_KIND)
+           for n in c.get("다룬 논문") or []}
     return {n: "P" if lab == "N" and fs.get(n) == "P" and n in cov else lab for n, lab in labels.items()}
 
 
