@@ -1,7 +1,8 @@
 """golden set 리포트 — 회귀 실행 결과에서 꼭 들어가야 할 논문 · 서술이 빠졌는지, 빠졌으면 어느 단계에서 빠졌는지.
 
 사용: python scripts/golden_report.py GOLDEN.json RESULT1.jsonl [RESULT2.jsonl ...]
-GOLDEN.json: {"W02": {"papers": ["2502.05239"], "must": ["Scott"]}, ...}  ("must" 는 답 본문에 있어야 할 문자열, 대소문자 무시)
+GOLDEN.json: {"W02": {"papers": ["2502.05239"], "must": ["Scott"]}, ...}  ("must" 는 답 본문에 있어야 할 문자열, 대소문자 무시.
+'Scott|스코트' 처럼 '|' 로 나눈 표기 중 하나만 있으면 된다 — 답이 영어 고유명사를 한국어로 옮겨 쓴다, 12-01 W10)
 여러 결과 파일 = 같은 질문을 여러 번 돌린 것(실행 간 흔들림을 본다).
 """
 from __future__ import annotations
@@ -53,7 +54,7 @@ def main(golden_path: str, results: list[str]) -> None:
                 continue
             body = re.sub(r"<[^>]+>", "", r.get("answer") or "").split("📎")[0]
             bad = [f"{p}: {why_missing(r, p)}" for p in g.get("papers", []) if p not in body]
-            bad += [f"서술 '{m}' 없음" for m in g.get("must", []) if m.lower() not in body.lower()]
+            bad += [f"서술 '{m}' 없음" for m in g.get("must", []) if not any(x.lower() in body.lower() for x in m.split("|"))]
             miss_total += len(bad)
             cells.append(f"  실행{k}: " + ("통과" if not bad else " / ".join(bad)))
         print(f"- {qid}\n" + "\n".join(cells))

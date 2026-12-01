@@ -142,10 +142,14 @@ def drop_n_cited(answer: str, labels: dict[int, str], doc_ids: dict[int, str]) -
     tail = answer[span[1]:]
     c = _find("결론", tail)
     if c:
-        sents = re.split(r"(?<=[.!?。\]])\s+(?=\S)", tail[c.end():])
+        concl, ext = tail[c.end():], ""
+        if "📎" in concl:  # DB 밖 목록 앞 빈 줄을 지키려고 따로 둔다(12-01 D03: " ".join 이 줄바꿈을 지워 결론 뒤에 붙었다)
+            k = concl.index("📎")
+            concl, ext = concl[:k], concl[k:]
+        sents = re.split(r"(?<=[.!?。\]])\s+(?=\S)", concl)
         ks = [s for s in sents if not only_n(s)]
         n += len(sents) - len(ks)
-        tail = tail[:c.end()] + " ".join(ks)
+        tail = tail[:c.end()] + (" ".join(ks).rstrip() + "\n\n" + ext.lstrip() if ext else " ".join(ks))
     return (answer[:span[0]] + "\n".join(keep) + tail, n) if n else (answer, 0)
 
 
@@ -196,4 +200,4 @@ def drop_offbody_conclusion(answer: str, numbered_context: str, question: str = 
         (drop if bad else keep).append(s)
     if not drop:
         return answer, []
-    return answer[:span[1]] + tail[:c.end()] + " ".join(keep).rstrip() + ("\n" + ext.lstrip() if ext else ""), drop
+    return answer[:span[1]] + tail[:c.end()] + " ".join(keep).rstrip() + ("\n\n" + ext.lstrip() if ext else ""), drop

@@ -63,6 +63,7 @@ _TERMS = [
     # 'rationale' 를 '이유' · '합리화' 로 옮긴 꼬리는 같이 지운다(U5 "CoT 근거 설명 이유를"), 조사는 받침 있는 '설명' 에 맞춘다
     # 6차 피드백 용어 사전 — 바꾼 말과 받침이 같아 뒤 조사는 그대로 둔다. 영어는 소문자 낱말만(논문 제목의 대문자는 둔다)
     (re.compile(r"회고율"), "재현율"),
+    (re.compile(r"퓨어\s?샷"), "퓨샷"),  # few-shot (12-01 D06)
     (re.compile(r"벤처러"), "벤치마크 도구"),  # bencher (12-01 P3 W06) — 받침 없음끼리라 조사 그대로
     (re.compile(r"(?<![A-Za-z0-9-])benchers?(?![A-Za-z0-9-])"), "벤치마크 도구"),
     # 12-01 P3 2차 피드백 — D06 hypernym/hyponym 음차("하이퍼니미/하이니미" · "하이퍼니 /하이니"), D01 hyperedge 음차
@@ -104,6 +105,17 @@ def fix_terms(answer: str, source: str = "") -> tuple[str, int]:
     n = 0
     for pat, rep in _TERMS:
         answer, k = pat.subn(rep, answer or "")
+        n += k
+    # 'semantic' · 'sanitization' 을 '세미틱' 으로 옮긴 꼴(12-01 W03) — 컨텍스트에 있는 쪽으로. 둘 다 있으면 뒤 낱말로 의미 쪽만
+    sem, san = re.search(r"[Ss]emantic", source or ""), re.search(r"[Ss]anitiz", source or "")
+    if sem and not san:
+        answer, k = re.subn(r"세미틱", "의미", answer)
+        n += k
+    elif san and not sem:
+        answer, k = re.subn(r"세미틱", "정제", answer)
+        n += k
+    elif sem:
+        answer, k = re.subn(r"세미틱(?=\s*(?:메커니즘|검색|유사|정보|표현|구조|매칭|분석|관계))", "의미", answer)
         n += k
     if re.search(r"(?<![A-Za-z])[Bb]encher", source or ""):
         answer, k = _VENTURE.subn("벤치마크 도구", answer)

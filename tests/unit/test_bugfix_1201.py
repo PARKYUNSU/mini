@@ -57,3 +57,18 @@ def test_drop_offbody_conclusion():
     assert len(d) == 1 and "Toolkit" not in out and "가장 가깝습니다." in out and "📎 DB 밖" in out
     ok = a.replace("IBM Data Quality Toolkit이", "Data Quality Assessment 가")
     assert drop_offbody_conclusion(ok, ctx)[1] == []
+
+
+def test_terms_p3_round3():
+    assert fix_terms("퓨어샷 프롬프팅으로")[0] == "퓨샷 프롬프팅으로"
+    src = "applies sanitization and disclosure controls. we introduce a semantic mechanism"
+    assert fix_terms("공개를 제어하는 세미틱 메커니즘", src)[0] == "공개를 제어하는 의미 메커니즘"
+    assert fix_terms("세미틱 단계", "data sanitization step")[0] == "정제 단계"
+    assert fix_terms("세미틱 단계", src)[0] == "세미틱 단계"  # 둘 다 있고 뒤 낱말로 못 가리면 둔다
+
+
+def test_drop_n_keeps_blank_line_before_ext():
+    a = ("<b>본론</b>\n1. **A** (관련 연구): a [2501.00001]\n2. **B**: b [2506.00281]\n\n<b>결론</b>\n"
+         "따라서 없다. 나는 틀렸다 [2506.00281]. 끝이다.\n\n📎 <b>DB 밖에서 찾은 관련 논문</b>")
+    out, n = drop_n_cited(a, {1: "P", 2: "N"}, {1: "2501.00001", 2: "2506.00281"})
+    assert "끝이다.\n\n📎" in out and "틀렸다" not in out
