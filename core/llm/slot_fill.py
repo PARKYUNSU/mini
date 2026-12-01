@@ -130,7 +130,14 @@ def drop_n_cited(answer: str, labels: dict[int, str], doc_ids: dict[int, str]) -
         return answer, 0
     only_n = lambda s: bool(_CITED.findall(s)) and set(_CITED.findall(s)) <= n_ids
     lines = answer[span[0]:span[1]].split("\n")
-    keep = [ln for ln in lines if not (_ITEM_LINE.match(ln) and only_n(ln))]
+    keep, drop = [], False
+    for ln in lines:  # 지운 항목에 딸린 들여 쓴 하위 줄('   - 한계: …')도 같이 지운다 (12-01 P3 D03)
+        if _ITEM_LINE.match(ln):
+            drop = only_n(ln)
+        elif not ln.strip() or not ln[:1].isspace():
+            drop = False
+        if not drop:
+            keep.append(ln)
     n = len(lines) - len(keep)
     tail = answer[span[1]:]
     c = _find("결론", tail)
