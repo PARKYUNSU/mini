@@ -63,7 +63,14 @@ def should_judge(question: str) -> bool:
         return True
     if os.getenv("RAG_OPEN_GATE", "0").strip() == "1" and _GATE_OPEN.search(question or ""):
         return False
-    return not gate_types(question)
+    skip = gate_types(question)
+    if cmp_judge_active():  # 비교 질문도 판정 (RAG_CMP_JUDGE, 12-01 P1: G03 · W04 · H07 — 판정이 안 돌아 정직 틀이 안 씀)
+        skip = [t for t in skip if t != "cmp"]
+    return not skip
+
+
+def cmp_judge_active() -> bool:
+    return os.getenv("RAG_CMP_JUDGE", "0").strip() == "1"
 
 
 # v13 이 학습한 정답 없음 형식(yunsur_v13 README §2)을 그대로 지시한다.
