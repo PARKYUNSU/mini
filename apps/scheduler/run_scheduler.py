@@ -9,7 +9,8 @@
 - morning_scraper: 매일 **07:30** (기본) — ``MORNING_SCRAPER_SCHEDULE_AT`` (Phase35와 같은 마스터 스위치)
 - Boardroom(자율 R&D 회의): 기본 **매일(월~일)** 동일 시각 — ``BOARDROOM_SCHEDULE_DAILY=0`` 이면 **월~금만**
   - ``BOARDROOM_SCHEDULE_AT`` / ``BOARDROOM_SCHEDULE_ENABLED`` / ``BOARDROOM_SCHEDULE_SKIP_IF_NO_YES`` (swarm_meeting 자식)
-- 주일 찬양 가사(apps.church_lyrics): 수 08:35 ``rename`` · 토 08:30 ``pp-sync`` · 토 09:00 ``lyrics`` (종료 코드 2=콘티 없음이면 토 11~21시 2시간마다 · 주일 07:00 다시) · 매시 10분 ``harvest``.
+- 주일 찬양 가사(apps.church_lyrics): 수 08:35 ``rename`` · 토 08:30 ``pp-sync`` · 토 09:00 ``lyrics`` (종료 코드 2=콘티 없음이면 토 11~21시 2시간마다 · 주일 07:00 다시) · 매시 10분 ``harvest`` (사역 일정 담당 → 주일 페이지).
+  방송팀 사역 일정: 일 15:00 ``roster-open`` · 목 09:00 ``roster-make`` — 둘 다 그 달 마지막 주일 다음 주에만 동작.
   ``NOTION_TOKEN`` 있고 ``CHURCH_LYRICS_SCHEDULE_ENABLED``≠0 일 때. 결과는 ``.cron/job_runs.jsonl`` (event=church_lyrics_run).
 - 주간 점검(docs/experiments/foundation_1031 §6): 일 **04:00** ``scripts/weekly_check.sh`` 백그라운드 → ``foundation_1031/weekly.md`` 에 한 줄.
 - cron_engine: 1분마다 due job 체크 → LangGraph 트리거 → 텔레그램 선톡 (agent_bot 단독 실행 시에도 동일 worker 가 뜸, 락으로 중복 방지)
@@ -723,6 +724,9 @@ def main() -> None:
             schedule.every().saturday.at(_at).do(run_church_lyrics_retry)
         schedule.every().sunday.at("07:00").do(run_church_lyrics_retry)
         schedule.every().hour.at(":10").do(run_church_harvest)
+        # 사역 일정: 명령이 '마지막 주일 다음 주' 인지 스스로 보고, 아니면 바로 끝남
+        schedule.every().sunday.at("15:00").do(_spawn_church_lyrics, "roster-open")
+        schedule.every().thursday.at("09:00").do(_spawn_church_lyrics, "roster-make")
 
     schedule.every().sunday.at("04:00").do(run_weekly_check)
 

@@ -1,0 +1,52 @@
+from datetime import date
+
+import pytest
+
+from apps.church_lyrics.roster import assign, sundays, table, target_month
+
+pytestmark = pytest.mark.unit
+
+ELIG = {"DP": ["김가가", "김나나", "김다다"], "CP": ["이라라", "이마마"], "AD": ["박바바", "김다다", "박사사"], "TD": ["최아아"]}
+
+
+def test_sundays_of_month():
+    assert sundays(2027, 1) == [date(2027, 1, d) for d in (3, 10, 17, 24, 31)]
+
+
+def test_target_month_only_in_week_after_last_sunday():
+    assert target_month(date(2026, 12, 27)) == (2027, 1)  # 마지막 주일 당일
+    assert target_month(date(2026, 12, 31)) == (2027, 1)  # 그 주 목요일
+    assert target_month(date(2027, 1, 31)) == (2027, 2)
+    assert target_month(date(2027, 2, 4)) == (2027, 2)    # 마지막 주일이 31일이면 목요일은 다음 달
+    assert target_month(date(2026, 12, 20)) is None
+    assert target_month(date(2026, 12, 24)) is None
+
+
+def test_assign_respects_unavailable_fixed_and_one_role_per_day():
+    days = sundays(2027, 1)
+    out = assign(days, {days[0]: {"이라라", "김다다"}}, ELIG, {days[1]: {"CP": "이라라"}})
+    assert out[days[0]]["CP"] == "이마마"
+    assert "김다다" not in out[days[0]].values()
+    assert out[days[1]]["CP"] == "이라라"  # 사람이 적어 둔 칸은 그대로
+    for slots in out.values():
+        names = [n for n in slots.values() if n]
+        assert len(names) == len(set(names))
+
+
+def test_assign_spreads_turns_and_leaves_gap_when_nobody():
+    days = sundays(2027, 1)
+    out = assign(days, {days[2]: {"최아아"}}, ELIG)
+    cp = [out[d]["CP"] for d in days]
+    assert cp.count("이라라") in (2, 3) and cp.count("이마마") in (2, 3)
+    assert out[days[2]]["TD"] is None
+
+
+def test_assign_uses_last_month_counts():
+    days = sundays(2027, 1)[:1]
+    assert assign(days, {}, ELIG, history={"이라라": 3})[days[0]]["CP"] == "이마마"
+
+
+def test_table_short_names_and_gap():
+    d = date(2027, 1, 3)
+    assert table([d], {d: {"DP": "김가가", "CP": None, "AD": "박바바", "TD": "최아아"}}).splitlines()[1] == \
+        "01/03  가가  ⚠️빈칸  바바  아아"

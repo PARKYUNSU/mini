@@ -4,6 +4,8 @@
   python -m apps.church_lyrics lyrics [--date YYYY-MM-DD] [--dry-run]   # 토요일: 가사 게시
   python -m apps.church_lyrics harvest             # '확인 완료' 체크된 가사를 가사 DB에 저장
   python -m apps.church_lyrics pp-sync             # 교회 ProPresenter 찬양 라이브러리 사본 받기(GET 만)
+  python -m apps.church_lyrics roster-open         # 마지막 주일: 다음 달 '사역 일정' 줄 만들고 알림
+  python -m apps.church_lyrics roster-make [--month YYYY-MM] [--dry-run]  # 그 주 목요일: 빈 자리 배정
 
 종료 코드: 0 정상 · 1 주일 페이지/'02 찬양' 제목 없음 · 2 콘티가 아직 비어 있음(스케줄러가 2시간 뒤 재시도)
 """
@@ -14,7 +16,7 @@ import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import compare, notion, propresenter, setlist, sources
+from . import compare, notion, propresenter, roster, setlist, sources
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 KST = timezone(timedelta(hours=9))
@@ -314,7 +316,39 @@ def lyrics_job(date=None, dry_run=False) -> int:
 
 def harvest_job() -> int:
     index = lyrics_index()
-    print("저장:", sum(harvest(p["id"], index) for p in recent_pages()), "곡")
+    pages = recent_pages()
+    print("저장:", sum(harvest(p["id"], index) for p in pages), "곡")
+    if os.getenv("NOTION_ROSTER_DB_ID"):  # 사역 일정 → 주일 페이지 담당 칸
+        for page in pages[:2]:
+            day = datetime.fromisoformat(sunday_of(page)).date()
+            if roster.sync_week(page, day):
+                print("담당 반영:", day)
+    return 0
+
+
+def roster_job(cmd, month=None, dry_run=False) -> int:
+    if not os.getenv("NOTION_ROSTER_DB_ID"):
+        print("NOTION_ROSTER_DB_ID 없음 — 건너뜀")
+        return 0
+    target = tuple(map(int, month.split("-"))) if month else roster.target_month(datetime.now(KST).date())
+    if not target:
+        print("마지막 주일 다음 주가 아님 — 건너뜀")
+        return 0
+    year, mon = target
+    if cmd == "roster-open":
+        if dry_run:
+            print(f"{year}-{mon:02d}: 만들 주일", [d.isoformat() for d in roster.sundays(year, mon)])
+            return 0
+        made = roster.open_month(year, mon)
+        print(f"{year}-{mon:02d}: 주일 {made}줄 만듦")
+        if made and not dry_run:
+            roster.telegram(f"📅 {mon}월 사역 일정: 불가 날짜를 목요일 오전 9시 전까지 체크해 달라고 단톡방에 알려 주세요\n"
+                            + roster.db_url())
+        return 0
+    text, filled = roster.make_month(year, mon, dry_run)
+    print(text, f"\n새로 채운 칸: {filled}")
+    if filled and not dry_run:
+        roster.telegram(f"📅 {mon}월 사역 배정안 (노션에서 고친 뒤 표 보기를 캡처해 단톡방에)\n\n{text}\n\n" + roster.db_url())
     return 0
 
 
@@ -327,6 +361,10 @@ def main(argv=None) -> int:
     sub.add_parser("rename")
     sub.add_parser("harvest")
     sub.add_parser("pp-sync", help="교회 ProPresenter 찬양 라이브러리 사본 받기(GET 만)")
+    for name in ("roster-open", "roster-make"):
+        r = sub.add_parser(name)
+        r.add_argument("--month", help="YYYY-MM (기본: 마지막 주일 다음 주면 다음 달)")
+        r.add_argument("--dry-run", action="store_true", help="노션에 쓰지 않고 결과만 출력")
     p = sub.add_parser("lyrics")
     p.add_argument("--date", help="YYYY-MM-DD (기본: 다가오는 주일)")
     p.add_argument("--dry-run", action="store_true", help="노션에 쓰지 않고 결과만 출력")
@@ -338,4 +376,6 @@ def main(argv=None) -> int:
     if args.cmd == "pp-sync":
         print("ProPresenter 사본:", propresenter.sync(), "곡")
         return 0
+    if args.cmd.startswith("roster-"):
+        return roster_job(args.cmd, args.month, args.dry_run)
     return lyrics_job(args.date, args.dry_run)
