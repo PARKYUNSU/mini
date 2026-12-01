@@ -20,7 +20,7 @@ def corpus(tmp_path, monkeypatch):
     f.write_text(_paper(1) + "\n" + _paper(2) + "\n", encoding="utf-8")
     old = time.time() - 600
     os.utime(f, (old, old))
-    monkeypatch.setattr(b, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(b, "RAW_DATA_QUEUE_DIR", q)
     b.invalidate_bm25_searcher()
     monkeypatch.setattr(b, "_stale_checked_at", 0.0)
     yield f

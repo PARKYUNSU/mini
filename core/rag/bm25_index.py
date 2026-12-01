@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from core.config.agent_config import HYBRID_BM25_WEIGHT, HYBRID_VECTOR_WEIGHT, PROJECT_ROOT
+from core.config.agent_config import HYBRID_BM25_WEIGHT, HYBRID_VECTOR_WEIGHT, RAW_DATA_QUEUE_DIR
 
 _log = logging.getLogger(__name__)
 
@@ -51,8 +51,8 @@ def _normalize_pid(pid: str) -> str:
 
 def _jsonl_files() -> list[Path]:
     """색인 재료: processed/ 의 crawled_papers*.jsonl + 받는 중인 crawled_papers.jsonl."""
-    processed_dir = PROJECT_ROOT / "raw_data_queue" / "processed"
-    main_jsonl = PROJECT_ROOT / "raw_data_queue" / "crawled_papers.jsonl"
+    processed_dir = RAW_DATA_QUEUE_DIR / "processed"
+    main_jsonl = RAW_DATA_QUEUE_DIR / "crawled_papers.jsonl"
     files = sorted(processed_dir.glob("crawled_papers*.jsonl")) if processed_dir.exists() else []
     if main_jsonl.exists():
         files.append(main_jsonl)

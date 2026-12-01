@@ -63,6 +63,9 @@ CHROMA_DB_DIR: Path = (
     _chroma_p.resolve() if _chroma_p.is_absolute() else (PROJECT_ROOT / _chroma_p).resolve()
 )
 COLLECTION_NAME = "arxiv_papers"
+# 논문 JSONL 폴더(BM25 · 목록 · 수집). 측정용 사본에 따로 적재할 때만 MINI_RAW_DATA_DIR 로 바꾼다(12-01 P3 수집) — 비우면 운영 raw_data_queue
+_raw_dir = Path(os.getenv("MINI_RAW_DATA_DIR") or PROJECT_ROOT / "raw_data_queue").expanduser()
+RAW_DATA_QUEUE_DIR: Path = (_raw_dir if _raw_dir.is_absolute() else PROJECT_ROOT / _raw_dir).resolve()
 # agent_tools/ 전용 RAG (논문 DB와 분리)
 _tool_raw = (os.getenv("TOOL_CHROMA_DB_PATH") or "").strip()
 if _tool_raw:
@@ -114,7 +117,8 @@ if _checkpoint_env:
 else:
     CHECKPOINT_DB_PATH = str((PROJECT_ROOT / "agent_checkpoints.db").resolve())
 CHAT_MEMORY_DB_PATH = "./chat_memory.db"
-CHROMA_WRITE_LOCK_PATH = PROJECT_ROOT / ".chroma_write.lock"
+# 측정용 사본에 적재할 때는 운영 봇이 쓰기 중으로 보지 않게 따로 (MINI_CHROMA_LOCK_PATH, 12-01 P3 수집)
+CHROMA_WRITE_LOCK_PATH = Path(os.getenv("MINI_CHROMA_LOCK_PATH") or PROJECT_ROOT / ".chroma_write.lock")
 
 # Chroma 벡터 검색 후보 수: max(top_k * CHROMA_FETCH_MULTIPLIER, CHROMA_FETCH_MIN).
 # 대규모 코퍼스에서 retrieval_missing 줄이기 위해 기본 fetch 확장 (env로 조정 가능).

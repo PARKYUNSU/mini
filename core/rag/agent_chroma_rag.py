@@ -62,6 +62,7 @@ from core.config.agent_config import (
     HYBRID_RRF_K,
     HYBRID_TITLE_BOOST_MULTIPLIER,
     PROJECT_ROOT,
+    RAW_DATA_QUEUE_DIR,
     RAG_TOP_K,
 )
 from core.config.chroma_lock import is_chroma_write_locked
@@ -1556,7 +1557,7 @@ def _reverse_readline(fpath: Path, buf_size: int = 8192):
 
 def _fallback_rag_from_jsonl_tail(*, query: str, max_papers: int = 2, max_chars: int = 6500) -> str:
     """Chroma 실패 시 JSONL 후보를 역순 tail로 수집, 토큰 겹침 재정렬 후 상위 문서만 사용."""
-    raw_path = PROJECT_ROOT / "raw_data_queue" / "crawled_papers.jsonl"
+    raw_path = RAW_DATA_QUEUE_DIR / "crawled_papers.jsonl"
     if not raw_path.exists():
         return ""
     candidate_pool_size = max(20, max_papers * 4)
@@ -1605,7 +1606,7 @@ def _keyword_supplement_from_jsonl(
     title/abstract에 쿼리 핵심 키워드가 포함된 논문 중
     이미 Chroma 결과에 있는 paper_id를 제외한 것만 반환한다.
     """
-    raw_path = PROJECT_ROOT / "raw_data_queue" / "crawled_papers.jsonl"
+    raw_path = RAW_DATA_QUEUE_DIR / "crawled_papers.jsonl"
     if not raw_path.exists():
         return []
     q_lower = (query or "").lower()
@@ -1707,7 +1708,7 @@ def _load_title_index() -> list[tuple[str, str]]:
         if _title_index is not None:
             return _title_index
         idx: list[tuple[str, str]] = []
-        raw_path = PROJECT_ROOT / "raw_data_queue" / "crawled_papers.jsonl"
+        raw_path = RAW_DATA_QUEUE_DIR / "crawled_papers.jsonl"
         if raw_path.exists():
             try:
                 with raw_path.open(encoding="utf-8", errors="replace") as fh:
@@ -2256,7 +2257,7 @@ def reset_chroma_rag_singleton_for_tests() -> None:
 def list_stored_papers_text() -> str:
     """raw_data_queue/crawled_papers.jsonl 기준 고유 paper_id·title (Chroma/임베딩 로드 없음)."""
     try:
-        raw_path = PROJECT_ROOT / "raw_data_queue" / "crawled_papers.jsonl"
+        raw_path = RAW_DATA_QUEUE_DIR / "crawled_papers.jsonl"
         if not raw_path.exists():
             return "저장된 논문이 없습니다."
         seen: set[str] = set()
