@@ -146,10 +146,17 @@ def drop_n_cited(answer: str, labels: dict[int, str], doc_ids: dict[int, str]) -
         if "📎" in concl:  # DB 밖 목록 앞 빈 줄을 지키려고 따로 둔다(12-01 D03: " ".join 이 줄바꿈을 지워 결론 뒤에 붙었다)
             k = concl.index("📎")
             concl, ext = concl[:k], concl[k:]
-        sents = re.split(r"(?<=[.!?。\]])\s+(?=\S)", concl)
-        ks = [s for s in sents if not only_n(s)]
-        n += len(sents) - len(ks)
-        tail = tail[:c.end()] + (" ".join(ks).rstrip() + "\n\n" + ext.lstrip() if ext else " ".join(ks))
+        # 문장 사이 공백 · 줄바꿈을 그대로 둔다 — " ".join 이 줄머리표 줄을 한 줄로 합쳤다(12-02 P01)
+        parts = re.split(r"((?<=[.!?。\]])\s+(?=\S))", concl)
+        out, dropped = [], 0
+        for k in range(0, len(parts), 2):
+            if only_n(parts[k]):
+                dropped += 1
+                continue
+            out.append(parts[k] + (parts[k + 1] if k + 1 < len(parts) else ""))
+        n += dropped
+        kept = "".join(out)
+        tail = tail[:c.end()] + (kept.rstrip() + "\n\n" + ext.lstrip() if ext else kept)
     return (answer[:span[0]] + "\n".join(keep) + tail, n) if n else (answer, 0)
 
 

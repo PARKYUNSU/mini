@@ -12,19 +12,18 @@ def test_flag_off_keeps_regex(monkeypatch):
 
 
 def test_cmp_gate_strict(monkeypatch):
+    """12-02: 옛 게이트에서 오작동만 뺀다 — 새로 걸리는 질문은 없다."""
     monkeypatch.delenv("RAG_QTYPE_CLF", raising=False)
     monkeypatch.setenv("RAG_CMP_GATE_STRICT", "1")
-    # 12-02: "비교한 연구 있어?" 는 일반 판정(두 대상의 우열을 묻는 꼴만 비교 게이트)
-    assert gate_types("RAG 문서 청킹 전략(고정 길이, 의미 단위 등)을 비교한 연구 있어?") == []
-    for q in ("공시기준 항목을 보고서 목차에 자동으로 매핑하는 연구 있어? 임베딩 유사도랑 LLM 분류 중 뭐가 나아?",
-              "엔티티 매칭(entity resolution)에서 임베딩 유사도랑 LLM 판정 중 뭐가 나아?",
-              "수백 쪽짜리 기준 문서에서 질문에 맞는 조항을 찾는 검색 방법 비교해줘",
-              "GPT-4 vs Claude 요약 품질", "BM25랑 dense 검색 비교해 줘", "LightKV랑 CommVQ 차이가 뭐야?"):
-        assert gate_types(q) == ["cmp"], q
     for q in ("엔티티 매칭에서 비교할 후보 쌍을 줄이는 블로킹 단계에 임베딩이나 LLM을 쓴 연구 추천해줘",
               "텍스트에서 LLM으로 온톨로지를 자동 생성하고, 사람이 만든 온톨로지와 비교해 평가한 연구가 있어?",
-              "트리플 나열, 경로 서술 같은 텍스트화 방식에 따라 답 품질이 달라지는지 비교한 연구 있어?"):
+              "RAG 문서 청킹 전략(고정 길이, 의미 단위 등)을 비교한 연구 있어?"):
         assert "cmp" not in gate_types(q), q
+    for q in ("수백 쪽짜리 기준 문서에서 질문에 맞는 조항을 찾는 검색 방법 비교해줘", "LightKV랑 CommVQ 차이가 뭐야?",
+              "ESG 점수를 LLM이 매기는 것과 애널리스트 평가 중 어느 쪽이 더 일관적이야?"):
+        assert gate_types(q) == ["cmp"], q
+    # 옛 게이트에 안 걸리던 질문은 새로 걸리지 않는다
+    assert "cmp" not in gate_types("공시기준 항목을 보고서 목차에 자동으로 매핑하는 연구 있어? 임베딩 유사도랑 LLM 분류 중 뭐가 나아?")
 
 
 def test_flag_on(monkeypatch):

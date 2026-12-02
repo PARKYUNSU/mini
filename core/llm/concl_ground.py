@@ -17,7 +17,7 @@ from core.llm.metric_check import _SCORE
 
 __all__ = [
     "concl_ground_active", "asks_number", "GROUND_RULE", "NUM_RULE", "body_number_sentences",
-    "rec_sentences", "ground_model_kw", "ground_prompt", "parse_verdicts", "drop_ungrounded", "ensure_number",
+    "rec_sentences", "ground_model_kw", "ground_prompt", "parse_verdicts", "parse_pairs", "cite_conclusion", "restore_cited_conclusion", "drop_ungrounded", "ensure_number",
 ]
 
 GROUND_RULE = ("- '…이면 · …경우 · …때 X' 처럼 상황과 후보를 짝지을 때, 그 상황(대상 · 조건 · 목적)은 X 논문 문장에 적힌 것만 쓴다. "
@@ -108,15 +108,46 @@ def ground_prompt(question: str, items: list[str], sents: list[str]) -> str:
 다른 말은 쓰지 않는다."""
 
 
-def parse_verdicts(raw: str, n: int) -> list[bool]:
-    """문장마다 버릴지 — 짝 하나라도 '근거 없음' 이면 그 문장을 버린다. 형식 밖이면 지우지 않는다."""
-    drop = [False] * n
+def parse_pairs(raw: str, n: int) -> list[list[tuple[str, bool]]]:
+    """문장마다 ``[(후보, 근거 있음?)]``. 형식 밖 짝은 건너뛴다."""
+    out: list[list[tuple[str, bool]]] = [[] for _ in range(n)]
     for m in re.finditer(r"문장\s*[:：]?\s*(\d{1,2})(.*?)(?=문장\s*[:：]?\s*\d|\Z)", raw or "", re.S):
         k = int(m.group(1)) - 1
         v = re.search(r"판정\s*[:：]\s*근거\s*(있음|없음)", m.group(2))
-        if 0 <= k < n and v and v.group(1) == "없음":
-            drop[k] = True
-    return drop
+        c = re.search(r"후보\s*[:：]\s*([^\n]+)", m.group(2))
+        if 0 <= k < n and v:
+            out[k].append(((c.group(1).strip() if c else "?"), v.group(1) == "있음"))
+    return out
+
+
+def parse_verdicts(raw: str, n: int) -> list[bool]:
+    """문장마다 근거 없는 짝이 있는지(형식 밖이면 False)."""
+    return [any(not ok for _, ok in ps) for ps in parse_pairs(raw, n)]
+
+
+_WORD = re.compile(r"[A-Za-z][\w\-‑.]{2,}|[가-힣]{2,}")
+
+
+def trim_prompt(sent: str, drop: list[str], keep: list[str]) -> str:
+    return f"""[문장]
+{sent}
+
+[할 일]
+위 문장에서 다음 후보의 짝(상황 → 후보)만 빼고 한 문장으로 다시 이어라: {", ".join(drop)}
+남길 후보: {", ".join(keep)}
+- 남길 짝의 상황과 후보 이름은 원문 낱말 그대로 둔다. 새 내용을 더하지 않는다.
+- 고친 문장 한 줄만 출력한다."""
+
+
+def trim_ok(new: str, old: str, drop: list[str]) -> bool:
+    """고친 문장이 원문보다 짧고, 원문에 없는 낱말이 2개 이하이고, 뺀 후보 이름이 없어야 한다."""
+    if not new or len(new) >= len(old) or len(new) < 15:
+        return False
+    stem = lambda w: re.sub(r"(?:을|를|이|가|은|는|의|에|와|과|로|으로|이면|라면|하면|에는|에서는|에서)$", "", w)
+    olds = {stem(w) for w in _WORD.findall(old)}
+    if sum(stem(w) not in olds for w in _WORD.findall(new)) > 2:
+        return False
+    return not any(d and d.lower() in new.lower() for d in drop)
 
 
 def ground_model_kw() -> dict:
@@ -125,7 +156,7 @@ def ground_model_kw() -> dict:
 
 
 def drop_ungrounded(answer: str, question: str, model_kw: dict) -> tuple[str, dict]:
-    """권고 문장을 9B 로 검사해 버림 문장을 지운다. 결론이 다 지워지면 그대로 둔다."""
+    """권고 문장을 27B 로 짝마다 검사한다. 근거 없는 짝만 있는 문장은 지우고, 섞인 문장은 그 짝만 빼고 다시 잇는다(검사 통과 못 하면 문장째 지움). 결론이 다 지워지면 그대로 둔다."""
     p = _split(answer)
     if not p:
         return answer, {}
@@ -143,11 +174,28 @@ def drop_ungrounded(answer: str, question: str, model_kw: dict) -> tuple[str, di
     except Exception as exc:  # 검사를 못 해도 답은 낸다
         print(f"[DEBUG] concl_ground 실패: {type(exc).__name__}")
         return answer, {"권고": len(sents), "오류": True}
-    bad = [s for s, d in zip(sents, parse_verdicts(raw, len(sents))) if d]
-    info = {"권고": len(sents), "버림": bad, "raw": raw[:600]}
-    if not bad:
+    pairs = parse_pairs(raw, len(sents))
+    bad, trimmed = [], {}
+    for sent, ps in zip(sents, pairs):
+        no = [c for c, ok in ps if not ok]
+        yes = [c for c, ok in ps if ok]
+        if not no:
+            continue
+        if yes:  # 짝이 섞였으면 근거 없는 짝만 빼고 다시 잇는다(12-02 G06 — 맞는 3짝까지 지우지 않게)
+            try:
+                t = str(llm.invoke([HumanMessage(content=trim_prompt(sent, no, yes))]).content or "").strip().split("\n")[0]
+            except Exception:  # noqa: BLE001 — 문장째 지운다
+                t = ""
+            if trim_ok(t, sent, no):
+                trimmed[sent] = t
+                continue
+        bad.append(sent)
+    info = {"권고": len(sents), "버림": bad, "짝 뺌": list(trimmed.values()), "raw": raw[:600]}
+    if not bad and not trimmed:
         return answer, info
     concl = p[3]
+    for old_s, new_s in trimmed.items():
+        concl = concl.replace(old_s, new_s, 1)
     for s in bad:  # 제자리에서 지워 줄머리표(•) 줄바꿈을 지킨다
         concl = concl.replace(s, "", 1)
     concl = re.sub(r"[ \t]{2,}", " ", re.sub(r"\n\s*(?:[•\-*]\s*)?\n", "\n", concl)).strip()
@@ -170,3 +218,74 @@ def ensure_number(answer: str, question: str) -> tuple[str, str]:
     # "구체적인 수치는 명시되어 있지 않습니다" 꼴은 붙이는 숫자와 모순이라 뺀다 (12-02 P02)
     keep = [s for s in _SENT.split(p[3].strip()) if not _NO_NUM.search(s)]
     return p[0] + p[1] + p[2] + "\n" + " ".join(keep + [add]) + ("\n\n" + p[4].lstrip() if p[4] else "\n"), add
+
+
+def _cite_count(text: str) -> int:
+    return len(_CITED.findall(text or ""))
+
+
+def _item_ids(body: str) -> list[tuple[str, str, str]]:
+    """본론 항목마다 ``(이름, 본문, 첫 인용 ID)``."""
+    out = []
+    for it in _items(body):
+        ids = _CITED.findall(it)
+        if ids:
+            name = re.match(r"([^:：]{1,80})[:：]", it)
+            out.append(((name.group(1).strip() if name else ""), it, ids[0]))
+    return out
+
+
+def _best_item(text: str, items) -> str | None:
+    """문장 속 영어 낱말 · 항목 이름이 가장 많이 겹치는 항목의 ID. 겹침이 없으면 None."""
+    words = {w.lower().strip(".-‑") for w in re.findall(r"[A-Za-z][\w\-‑]{2,}", text)} - {"llm", "llms", "rag", "and", "the", "for"}
+    best, score = None, 0
+    for name, it, pid in items:
+        sc = (3 if name and name.lower() in text.lower() else 0) + sum(w in it.lower() for w in words)
+        if sc > score:
+            best, score = pid, sc
+    return best
+
+
+def cite_conclusion(answer: str) -> tuple[str, int]:
+    """결론의 줄머리표마다 · (결론에 인용이 하나도 없으면) 문장마다 맞는 본론 항목의 [ID] 를 붙인다. ``(답, 붙인 수)``."""
+    p = _split(answer)
+    if not p:
+        return answer, 0
+    items = _item_ids(p[1])
+    if not items:
+        return answer, 0
+    all_sents = _cite_count(p[3]) == 0
+    n, lines = 0, []
+    for ln in p[3].split("\n"):
+        bullet = bool(re.match(r"\s*(?:[•\-*]|\d+\.)\s", ln))
+        if ln.strip() and (bullet or all_sents):
+            parts = _SENT.split(ln) if not bullet else [ln]
+            for k, sent in enumerate(parts):
+                if _CITED.search(sent):
+                    continue
+                pid = _best_item(sent, items)
+                if pid:
+                    m = re.search(r"([.!?。])\s*$", sent)
+                    parts[k] = (sent[:m.start()] + f"[{pid}]" + m.group(1)) if m else sent.rstrip() + f" [{pid}]"
+                    n += 1
+            ln = " ".join(parts)
+        lines.append(ln)
+    if not n:
+        return answer, 0
+    return p[0] + p[1] + p[2] + "\n".join(lines) + p[4], n
+
+
+def restore_cited_conclusion(answer: str, before: str) -> tuple[str, str]:
+    """본론 인용이 2개 이상인데 결론 인용이 0개면, 인용 있는 다시 쓰기 전 결론으로 되돌린다.
+    그것도 없으면 이름이 맞는 항목 [ID] 를 붙인다. ``(답, 한 일)``."""
+    p = _split(answer)
+    if not p or _cite_count(p[1]) < 2 or _cite_count(p[3]) > 0:
+        return answer, ""
+    q = _split(before or "")
+    if q and _cite_count(q[3]) > 0:
+        c = q[3].rstrip()
+        if "<b>" in p[2]:  # 다시 쓰기 전 답은 마크다운 — 지금 답의 HTML 꼴에 맞춘다
+            c = re.sub(r"^(\s*)[-*]\s+", r"\1• ", re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", c), flags=re.M)
+        return p[0] + p[1] + p[2] + c + ("\n\n" + p[4].lstrip() if p[4] else "\n"), "되돌림"
+    out, k = cite_conclusion(answer)
+    return out, (f"ID 붙임 {k}" if k else "")

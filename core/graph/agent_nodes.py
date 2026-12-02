@@ -89,7 +89,14 @@ from core.llm.agent_llm import (
 )
 from core.collapse_llm_repetition import sanitize_llm_news_like_blob
 from core.llm.conclusion_rewrite import brief_findings, mark_combo_claims, rewrite_conclusion
-from core.llm.concl_ground import concl_ground_active, drop_ungrounded, ensure_number, ground_model_kw
+from core.llm.concl_ground import (
+    cite_conclusion,
+    concl_ground_active,
+    drop_ungrounded,
+    ensure_number,
+    ground_model_kw,
+    restore_cited_conclusion,
+)
 from core.llm.item_rewrite import rewrite_items
 from core.llm.metric_check import drop_bare_scores, metric_check_active, metric_check_mode
 from core.llm.slot_fill import (
@@ -602,6 +609,30 @@ def _fill_empty_slots(question: str, rag_query: str, pool: str, kept: str, searc
     add = [cand[n - 1] for n in sorted(labels) if labels[n] in ("D", "P") and 1 <= n <= len(cand)][:want - len(have)]
     info["added"] = [key(b) for b in add]
     return (_RAG_HIT_SEP.join(have + add) if add else kept), info
+
+
+def _judge_without_fill(judge, question: str, rag_context: str, doc_ids: dict[int, str], fill: dict | None):
+    """빈자리 채우기로 붙은 문서를 빼고 판정한다 — 판정 입력을 채우기 끈 때와 같게(12-02 W02: 붙은 3편과 함께 보면
+    27B 가 원래 DD 를 PPPPP 로 내림). 붙은 문서 라벨은 채우기 단계의 판정을 쓴다.
+    ``judge(question, ctx)`` 는 라벨 dict 또는 ``(라벨, 조건)`` 을 돌려준다. 붙은 문서가 없으면 그대로 부른다."""
+    from core.llm.citation_fix import _bare
+
+    added = {_bare(p) for p in (fill or {}).get("added") or []}
+    if not added:
+        return judge(question, rag_context)
+    blocks = [b for b in rag_context.split(_RAG_HIT_SEP) if b.strip()]
+    keep = [(n, b) for n, b in enumerate(blocks, 1) if _bare(doc_ids.get(n, "")) not in added]
+    sub = _RAG_HIT_SEP.join(re.sub(r"^\s*\[문서 \d+\]", f"[문서 {k}]", b, count=1) for k, (_, b) in enumerate(keep, 1))
+    got = judge(question, sub)
+    labels, rest = (got[0], got[1:]) if isinstance(got, tuple) else (got, None)
+    if labels is None:
+        return got
+    full = {keep[k - 1][0]: v for k, v in labels.items() if 1 <= k <= len(keep)}
+    fl = {_bare(p): v for p, v in ((fill or {}).get("labels") or {}).items()}
+    for n, pid in doc_ids.items():
+        if _bare(pid) in added and _bare(pid) in fl:
+            full[n] = fl[_bare(pid)]
+    return (full, *rest) if rest is not None else full
 
 
 def _merge_rag_blocks(primary: str, extras: list[str], *, per_extra: int = 2) -> str:
@@ -1441,6 +1472,7 @@ def direct_answer_node(state: AgentState, *, config: RunnableConfig) -> dict:
             rag = get_chroma_rag_tool()
             _da_trace("after get_chroma_rag_tool()", "ok")
             # 관련 문서 거르기를 상위 5 자르기 앞(15편)에서 한다 (RAG_FILTER_BEFORE_CUT, docs/experiments/filter_before_cut_1028)
+            _fill = None  # 빈자리 채우기 결과 — 판정이 붙은 문서를 빼고 보려고 쓴다
             _filter_first = (
                 os.getenv("RAG_RELEVANCE_FILTER", "0").strip() == "1"
                 and os.getenv("RAG_FILTER_BEFORE_CUT", "0").strip() == "1"
@@ -1673,7 +1705,7 @@ def direct_answer_node(state: AgentState, *, config: RunnableConfig) -> dict:
                                                years=year_condition(user_request) if os.getenv("RAG_COND_CHECK", "0").strip() == "1" else None)
                 if judge_agg_active() and not image_base64:
                     if cond_keep_active():  # 조건 판정을 같은 27B 호출에 합친다 (cond_keep_1118 §5)
-                        _doc_labels, _conds = judge_docs_and_conditions(user_request, rag_context)
+                        _doc_labels, _conds = _judge_without_fill(judge_docs_and_conditions, user_request, rag_context, _doc_ids, _fill)
                         if cond_promote_active() and _doc_labels:  # 운영 N 을 조건부로 P 로 (RAG_COND_PROMOTE, .cron/work_1127e)
                             _doc_labels, _up = promote_by_conditions(user_request, rag_context, _doc_labels, _conds)
                             rag_trace.mark(chat_id, "cond_promote", promoted=_up)
@@ -1681,7 +1713,7 @@ def direct_answer_node(state: AgentState, *, config: RunnableConfig) -> dict:
                             _doc_labels, _dn_kind = demote_by_kind(_doc_labels, _conds)
                             rag_trace.mark(chat_id, "cond_kind", demoted=_dn_kind)
                     if _doc_labels is None:
-                        _doc_labels = judge_docs(user_request, rag_context)
+                        _doc_labels = _judge_without_fill(judge_docs, user_request, rag_context, _doc_ids, _fill)
                 if _doc_labels:
                     _agg, _pick = aggregate(_doc_labels)
                     _agg_slots = agg_slots_active() and not _list_on and not _item_docs
@@ -1900,6 +1932,11 @@ def direct_answer_node(state: AgentState, *, config: RunnableConfig) -> dict:
                 answer, _cg = drop_ungrounded(answer, user_request, ground_model_kw())
                 answer, _cgn = ensure_number(answer, user_request)
                 rag_trace.mark(chat_id, "concl_ground", **{k: v for k, v in _cg.items() if k != "raw"}, num=_cgn)
+            if concl_ground_active():  # '없음' 결론도 — 본론 인용 2+ 인데 결론 인용 0 → 다시 쓰기 전 결론 · 줄머리표 후보마다 [ID] (12-02 P01 · P05)
+                _rw_on = os.getenv("RAG_CONCLUSION_REWRITE", "0").strip() == "1" and not _keep_nodoc
+                answer, _cgr = restore_cited_conclusion(answer, _before if _rw_on else "")
+                answer, _cgb = cite_conclusion(answer)
+                rag_trace.mark(chat_id, "concl_cite", restore=_cgr, cite=_cgb)
             if _agg_slots and _agg == "c":
                 answer, _ = strip_no_doc_ids(answer)
             if _conds:

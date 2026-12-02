@@ -49,3 +49,63 @@ def test_ensure_number():
     out, add = cg.ensure_number(ANS, "스키마 매칭 연구 있어? 정확도는 어느 정도야?")
     assert "+2.9" in add and "명시되어 있지 않습니다" not in out and out.count("📎") == 1
     assert cg.ensure_number(ANS, "추천해줘") == (ANS, "")
+
+
+def test_parse_pairs_and_trim_ok():
+    raw = "문장: 1\n후보: EmeraldMind\n판정: 근거 있음\n\n문장: 1\n후보: ESG-Activities\n판정: 근거 없음"
+    assert cg.parse_pairs(raw, 1) == [[("EmeraldMind", True), ("ESG-Activities", False)]]
+    old = "따라서 그린워싱 탐지에는 EmeraldMind를, 금융 텍스트 분석이 필요하다면 ESG-Activities를 고려하는 것이 적절하다."
+    assert cg.trim_ok("따라서 그린워싱 탐지에는 EmeraldMind를 고려하는 것이 적절하다.", old, ["ESG-Activities"])
+    assert not cg.trim_ok("따라서 그린워싱 탐지에는 EmeraldMind와 ESG-Activities를 고려하는 것이 적절하다.", old, ["ESG-Activities"])
+    assert not cg.trim_ok("따라서 기후 공시 분석에는 완전히 새로운 ClimateBERT 모델을 써야 한다.", old, ["ESG-Activities"])
+
+
+NOCITE = """<b>본론</b>
+1. <b>Pre-trained Embeddings</b>: fastText 와 BERT 변형 12개 언어 모델을 평가했다. [2304.12329v1]
+2. <b>Bi‑encoder Matcher (Qwen3 family)</b>: bi-encoder 와 cross-encoder 를 비교했다. [2607.24688v1]
+
+<b>결론</b>
+• 빠른 벡터화를 원할 때는 <b>fastText</b>를 선택하는 것이 좋습니다.
+• 표현 품질이 중요한 경우 <b>bi‑encoder</b> 기반 Qwen3 모델을 활용하면 됩니다.
+"""
+
+
+def test_cite_conclusion_bullets():
+    out, n = cg.cite_conclusion(NOCITE)
+    assert n == 2 and "좋습니다[2304.12329]." in out and "됩니다[2607.24688]." in out
+
+
+def test_restore_cited_conclusion():
+    before = "### 본론\n1. **A**: x [2304.12329v1]\n\n### 결론\n- **fastText**가 낫다[2304.12329v1].\n"
+    out, how = cg.restore_cited_conclusion(NOCITE, before)
+    assert how == "되돌림" and "• <b>fastText</b>가 낫다[2304.12329v1]." in out
+    out, how = cg.restore_cited_conclusion(NOCITE, "")
+    assert how == "ID 붙임 2"
+
+
+def test_judge_without_fill():
+    from core.graph.agent_nodes import _RAG_HIT_SEP, _judge_without_fill
+
+    ctx = _RAG_HIT_SEP.join(["[문서 1]\n[2409.14038v6] A", "[문서 2]\n[2308.09217v1] B", "[문서 3]\n[2309.07172v1] C"])
+    ids = {1: "2409.14038v6", 2: "2308.09217v1", 3: "2309.07172v1"}
+    seen = []
+
+    def judge(q, c):
+        seen.append(c)
+        return {1: "D", 2: "D"}
+
+    got = _judge_without_fill(judge, "q", ctx, ids, {"added": ["2309.07172"], "labels": {"2309.07172v1": "P"}})
+    assert got == {1: "D", 2: "D", 3: "P"} and "2309.07172" not in seen[0]
+    # 조건을 같이 돌려주는 판정
+    got = _judge_without_fill(lambda q, c: ({1: "D", 2: "N"}, ["cond"]), "q", ctx, ids, {"added": ["2309.07172"], "labels": {"2309.07172v1": "D"}})
+    assert got == ({1: "D", 2: "N", 3: "D"}, ["cond"])
+    assert _judge_without_fill(judge, "q", ctx, ids, None) == {1: "D", 2: "D"}
+
+
+def test_drop_n_keeps_bullet_lines():
+    from core.llm.slot_fill import drop_n_cited
+
+    ans = ("### 본론\n1. **A**: x [2304.12329v1]\n2. **B**: y [2412.08194v1]\n\n### 결론\n"
+           "- 빠른 벡터화면 fastText를 고른다.  \n- 품질이 중요하면 Qwen3를 쓴다.\nB는 무관하다[2412.08194v1].\n")
+    out, n = drop_n_cited(ans, {1: "D", 2: "N"}, {1: "2304.12329v1", 2: "2412.08194v1"})
+    assert n == 2 and "고른다.  \n- 품질이" in out and "무관하다" not in out

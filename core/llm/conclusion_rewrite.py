@@ -312,6 +312,15 @@ def rewrite_conclusion(
                     text = t2
             except Exception as exc:  # noqa: BLE001 — 첫 결론으로 간다
                 print(f"[DEBUG] conclusion_rewrite 재시도 실패: {type(exc).__name__}")
+    if why.startswith("문서 밖 숫자") and concl_ground_active():  # 한 번 더 — 빠지면 인용 없는 원래 결론이 남는다(12-02 P01 · P05)
+        tok = why.split()[-1]
+        retry = prompt + f"\n\n[이전 결론]\n{text}\n\n이전 결론의 숫자 {tok} 는 논문 문장에 없다. 숫자는 논문 문장에 적힌 것만 그대로 옮겨 결론 전체를 다시 써라."
+        try:
+            t2 = ids_to_doc_refs(str(llm.invoke([SystemMessage(content=SYSTEM), HumanMessage(content=retry)]).content or "").strip(), blocks)
+            if not check_conclusion(t2, blocks):
+                text, why = t2, ""
+        except Exception as exc:  # noqa: BLE001 — 원래 결론으로 간다
+            print(f"[DEBUG] conclusion_rewrite 숫자 재시도 실패: {type(exc).__name__}")
     if check_on and not why and reversed_change(text):
         why = "숫자 방향"
     if why:
