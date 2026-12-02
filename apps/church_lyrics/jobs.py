@@ -318,11 +318,19 @@ def harvest_job() -> int:
     index = lyrics_index()
     pages = recent_pages()
     print("저장:", sum(harvest(p["id"], index) for p in pages), "곡")
-    if os.getenv("NOTION_ROSTER_DB_ID"):  # 사역 일정 → 주일 페이지 담당 칸
-        for page in pages[:2]:
-            day = datetime.fromisoformat(sunday_of(page)).date()
-            if roster.sync_week(page, day):
-                print("담당 반영:", day)
+    if os.getenv("NOTION_ROSTER_DB_ID"):  # 사역 일정 → 허브 표 · 주일 페이지 표와 담당 칸
+        try:
+            url = roster.db_url()
+            hub = notion.call("GET", f"/databases/{_env('NOTION_SUNDAY_DB_ID')}")["parent"]["page_id"]
+            roster.show_hub(hub, datetime.now(KST).date(), url)
+            for page in pages[:2]:
+                day = datetime.fromisoformat(sunday_of(page)).date()
+                roster.show_sunday(page["id"], day, url)
+                if roster.sync_week(page, day):
+                    print("담당 반영:", day)
+        except notion.NotionError as e:  # 일정 표가 실패해도 가사 저장은 끝난 상태로
+            print("사역 일정 표 실패:", str(e)[:200])
+            return 1
     return 0
 
 

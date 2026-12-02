@@ -188,3 +188,84 @@ def telegram(text: str) -> None:
 
 def db_url() -> str:
     return notion.call("GET", f"/databases/{_db()}").get("url", "")
+
+
+# ── 노션에 보이는 표(허브 · 주일 페이지) ─────────────────────────────────────
+MARK = "[자동 일정] "
+
+
+def grid(year: int, month: int) -> list[list[str]]:
+    """단톡방 표 꼴: 머리줄 + 주일마다 한 줄. 이름은 성을 뺍니다, 빈 칸은 ''."""
+    have = rows(year, month)
+    out = [["Schedule", *ROLES]]
+    for d in sorted(have):
+        out.append([f"{d.month:02d}/{d.day:02d}", *[(n or "")[-2:] for n in (_select(have[d], p) for p in ROLES.values())]])
+    return out
+
+
+def _cell(text, head=False):
+    ann = {"bold": True, "color": "blue_background"} if head else {}
+    return [{"type": "text", "text": {"content": text}, "annotations": ann}] if text else []
+
+
+def _row(cells, head=False):
+    return {"type": "table_row", "table_row": {"cells": [_cell(c, head) for c in cells]}}
+
+
+def show(parent_id, year, month, after=None, url="", note=""):
+    """parent 안에 '[자동 일정] Y년 M월 사역 일정' 표를 두거나 바뀐 줄만 고칩니다. (콜아웃 id, 바뀜) 반환."""
+    want = grid(year, month)
+    if len(want) == 1:
+        return None, False
+    title = f"{MARK}{year}년 {month}월 사역 일정"
+    box = next((b for b in notion.children(parent_id)
+                if b["type"] == "callout" and notion.block_text(b).startswith(title)), None)
+    if box is None:
+        rich = notion.text(title + (f" — {note}" if note else "") + " · ")
+        rich.append({"type": "text", "text": {"content": "불가 날짜 입력하기", "link": {"url": url}}})
+        table = {"type": "table", "table": {"table_width": len(want[0]), "has_column_header": True,
+                                            "has_row_header": False,
+                                            "children": [_row(r, i == 0) for i, r in enumerate(want)]}}
+        notion.append(parent_id, [{"type": "callout", "callout": {
+            "rich_text": rich, "icon": {"emoji": "📅"}, "color": "gray_background", "children": [table]}}], after=after)
+        box = next(b for b in notion.children(parent_id)
+                   if b["type"] == "callout" and notion.block_text(b).startswith(title))
+        return box["id"], True
+    table = next(b for b in notion.children(box["id"]) if b["type"] == "table")
+    have = notion.children(table["id"])
+    changed = False
+    for i, r in enumerate(want):
+        if i >= len(have):
+            notion.append(table["id"], [_row(r)])
+            changed = True
+        elif [notion.plain(c) for c in have[i]["table_row"]["cells"]] != r:
+            notion.call("PATCH", f"/blocks/{have[i]['id']}", {"table_row": {"cells": [_cell(c, i == 0) for c in r]}})
+            changed = True
+    return box["id"], changed
+
+
+def show_hub(hub_id, today: date, url: str) -> None:
+    """허브: 파란 '매주 수요일' 안내 아래에 이번 달 표, 마지막 주일 다음 주에는 다음 달 표도. 지난 달 표는 휴지통으로."""
+    blocks = notion.children(hub_id)
+    anchor = next((b["id"] for b in blocks if b["type"] == "callout" and "매주 수요일" in notion.block_text(b)), None)
+    months = [(today.year, today.month)]
+    nxt = target_month(today)
+    if nxt and nxt not in months:
+        months.append(nxt)
+    for b in blocks:  # 지난 달 표 정리(우리가 만든 블록만)
+        t = notion.block_text(b)
+        if b["type"] == "callout" and t.startswith(MARK) and not any(t.startswith(f"{MARK}{y}년 {m}월 ") for y, m in months):
+            notion.call("PATCH", f"/blocks/{b['id']}", {"archived": True})
+    after = anchor
+    for y, m in months:
+        note = "불가 날짜를 목요일 오전 9시 전까지 체크해 주세요" if (y, m) == nxt and (y, m) != months[0] else ""
+        box, _ = show(hub_id, y, m, after, url, note)
+        after = box or after
+
+
+def show_sunday(page_id, day: date, url: str) -> None:
+    """주일 페이지: 첫 제목 바로 앞에 그 달 표."""
+    blocks = notion.children(page_id)
+    first = next((i for i, b in enumerate(blocks) if b["type"].startswith("heading_")), None)
+    after = blocks[first - 1]["id"] if first else None
+    show(page_id, day.year, day.month, after, url)

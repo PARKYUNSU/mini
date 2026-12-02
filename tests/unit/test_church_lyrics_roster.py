@@ -50,3 +50,14 @@ def test_table_short_names_and_gap():
     d = date(2027, 1, 3)
     assert table([d], {d: {"DP": "김가가", "CP": None, "AD": "박바바", "TD": "최아아"}}).splitlines()[1] == \
         "01/03  가가  ⚠️빈칸  바바  아아"
+
+
+def test_grid_short_names_dash_and_blank(monkeypatch):
+    from apps.church_lyrics import roster
+
+    def sel(name):
+        return {"type": "select", "select": {"name": name} if name else None}
+
+    page = {"properties": {"DP 카메라": sel("안다은"), "CP 자막": sel(None), "AD 음향": sel("주환"), "TD 서브": sel("-")}}
+    monkeypatch.setattr(roster, "rows", lambda y, m: {date(2026, 12, 6): page})
+    assert roster.grid(2026, 12) == [["Schedule", "DP", "CP", "AD", "TD"], ["12/06", "다은", "", "주환", "-"]]
