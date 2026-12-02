@@ -181,6 +181,20 @@ def ids_to_doc_refs(text: str, blocks: dict[int, str]) -> str:
     return _CITED.sub(lambda m: f"[문서 {first[m.group(1)]}]" if m.group(1) in first else m.group(0), text)
 
 
+def cut_sentences(text: str, limit: int = 700) -> str:
+    """앞 문장부터 ``limit`` 자 안까지 남긴다(일반 결론 대체의 길이 탈락, 12-02 H18)."""
+    out = ""
+    for s in re.split(r"(?<=[.!?])\s+", text.strip()):
+        if len(out) + len(s) + 1 > limit:
+            break
+        out = f"{out} {s}".strip()
+    return out
+
+
+_NUM_WORDS = dict(zip(map(str, range(2, 21)), "two three four five six seven eight nine ten eleven twelve thirteen "
+                       "fourteen fifteen sixteen seventeen eighteen nineteen twenty".split()))
+
+
 def check_conclusion(text: str, blocks: dict[int, str]) -> str:
     """통과면 "", 아니면 탈락 사유. 숫자는 그 결론이 인용한 블록에 그대로 있어야 한다(계산한 값 금지)."""
     refs = {int(n) for n in _DOC_N.findall(text)}
@@ -194,7 +208,8 @@ def check_conclusion(text: str, blocks: dict[int, str]) -> str:
         return "본론 밖 문서 인용"
     src = "\n".join(blocks[n] for n in refs)
     for tok in _NUM.findall(_DOC_N.sub("", text)):
-        if not re.search(rf"(?<![\d.,]){re.escape(tok)}(?![\d])", src):
+        if not re.search(rf"(?<![\d.,]){re.escape(tok)}(?![\d])", src) and \
+                not (tok in _NUM_WORDS and re.search(rf"\b{_NUM_WORDS[tok]}\b", src, re.I)):  # 초록은 'nine' 꼴(12-02 H18)
             return f"문서 밖 숫자 {tok}"
     return ""
 
@@ -259,11 +274,12 @@ from core.llm.concl_ground import GROUND_RULE, NUM_RULE, asks_number, body_numbe
 
 
 def rewrite_conclusion(
-    answer: str, question: str, numbered_context: str, doc_ids: dict[int, str], model: str
+    answer: str, question: str, numbered_context: str, doc_ids: dict[int, str], model: str, rec: bool = True
 ) -> tuple[str, str]:
-    """``(답, 상태)``. 상태: "바꿈" · "대상 아님" · 탈락 사유 · "호출 실패". 바꾸지 않으면 답 그대로."""
+    """``(답, 상태)``. 상태: "바꿈" · "대상 아님" · 탈락 사유 · "호출 실패". 바꾸지 않으면 답 그대로.
+    ``rec=False`` 면 추천 규칙 없이 일반 결론으로 쓴다(권고 짝이 전부 근거 없을 때, 12-02 P01)."""
     blocks = cited_blocks(answer, numbered_context, doc_ids)
-    if len(blocks) < 2 or not _find("결론", answer):
+    if len(blocks) < (2 if rec else 1) or not _find("결론", answer):  # 일반 결론 대체는 1편이어도 쓴다(12-02 P01)
         return answer, "대상 아님"
     from langchain_core.messages import HumanMessage, SystemMessage
     from langchain_ollama import ChatOllama
@@ -276,10 +292,12 @@ def rewrite_conclusion(
     must = must_cover(answer, blocks) if check_on else set()
     if mode == "v2":
         rule = term_rule()
-        if is_recommend(question):  # 추천형은 결론을 상황별 권고로 (RAG_REC_MODE, 6차 피드백 P3)
+        if rec and is_recommend(question):  # 추천형은 결론을 상황별 권고로 (RAG_REC_MODE, 6차 피드백 P3)
             rule += REC_CONCL_RULE
             if concl_ground_active():  # 상황은 그 후보 논문에 적힌 것만 (12-02 held-out P01 · P09)
                 rule += GROUND_RULE
+        if not rec:  # 일반 결론 대체 — 다섯 편 다 풀어 쓰면 400토큰에서 잘린다(12-02 H18)
+            rule += "- 결론은 4문장 이내로 짧게 쓴다.\n"
         nums = body_number_sentences(answer) if concl_ground_active() and asks_number(question) else []
         if nums:  # 수치를 묻는 질문 — 본론의 숫자 문장을 넘긴다 (12-02 held-out P02)
             rule += NUM_RULE
@@ -321,6 +339,10 @@ def rewrite_conclusion(
                 text, why = t2, ""
         except Exception as exc:  # noqa: BLE001 — 원래 결론으로 간다
             print(f"[DEBUG] conclusion_rewrite 숫자 재시도 실패: {type(exc).__name__}")
+    if why == "길이" and not rec:  # 일반 결론 대체만 — 길면 문장 단위로 700자 안까지 자르고 다시 검사(12-02 H18)
+        cut = cut_sentences(text)
+        why = check_conclusion(cut, blocks) and f"길이 {len(text)}"
+        text = text if why else cut
     if check_on and not why and reversed_change(text):
         why = "숫자 방향"
     if why:

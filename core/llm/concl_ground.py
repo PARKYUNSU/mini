@@ -17,7 +17,7 @@ from core.llm.metric_check import _SCORE
 
 __all__ = [
     "concl_ground_active", "asks_number", "GROUND_RULE", "NUM_RULE", "body_number_sentences",
-    "rec_sentences", "ground_model_kw", "ground_prompt", "parse_verdicts", "parse_pairs", "cite_conclusion", "restore_cited_conclusion", "drop_ungrounded", "ensure_number",
+    "rec_sentences", "ground_model_kw", "ground_prompt", "parse_verdicts", "parse_pairs", "cite_conclusion", "restore_cited_conclusion", "drop_ungrounded", "ensure_number", "NO_REC_BASIS", "split_ext", "replace_concl_keep_ext",
 ]
 
 GROUND_RULE = ("- '…이면 · …경우 · …때 X' 처럼 상황과 후보를 짝지을 때, 그 상황(대상 · 조건 · 목적)은 X 논문 문장에 적힌 것만 쓴다. "
@@ -79,8 +79,13 @@ def body_number_sentences(answer: str, limit: int = 3) -> list[str]:
     return out
 
 
-def rec_sentences(concl: str) -> list[str]:
-    return [s for s in _SENT.split(concl.strip()) if _COND.search(s) and _ADVISE.search(s)]
+# 추천 질문에서만 — 줄머리표 권고 꼴 '…상황에서는 X 를 사용하여' · '적용하되' · '좋습니다' (12-02 W05)
+_ADVISE_REC = re.compile(r"(?:선택|사용|적용|고려|활용|도입)(?:하여|하되|해\s|할 수)|좋습니다|좋다")
+
+
+def rec_sentences(concl: str, wide: bool = False) -> list[str]:
+    return [s for s in _SENT.split(concl.strip())
+            if _COND.search(s) and (_ADVISE.search(s) or (wide and _ADVISE_REC.search(s)))]
 
 
 def ground_prompt(question: str, items: list[str], sents: list[str]) -> str:
@@ -160,7 +165,9 @@ def drop_ungrounded(answer: str, question: str, model_kw: dict) -> tuple[str, di
     p = _split(answer)
     if not p:
         return answer, {}
-    sents = rec_sentences(p[3])
+    from core.llm.doc_judge import is_recommend
+
+    sents = rec_sentences(p[3], wide=is_recommend(question))
     if not sents:
         return answer, {"권고": 0}
     from langchain_core.messages import HumanMessage
@@ -191,6 +198,9 @@ def drop_ungrounded(answer: str, question: str, model_kw: dict) -> tuple[str, di
                 continue
         bad.append(sent)
     info = {"권고": len(sents), "버림": bad, "짝 뺌": list(trimmed.values()), "raw": raw[:600]}
+    flat = [ok for ps in pairs for _, ok in ps]
+    if flat and not any(flat):  # 권고 짝이 전부 근거 없음 — 지우지 않고 알린다(일반 결론으로 다시 쓰기는 호출한 쪽)
+        return answer, {**info, "버림": [], "짝 뺌": [], "전부 근거 없음": True}
     if not bad and not trimmed:
         return answer, info
     concl = p[3]
@@ -289,3 +299,18 @@ def restore_cited_conclusion(answer: str, before: str) -> tuple[str, str]:
         return p[0] + p[1] + p[2] + c + ("\n\n" + p[4].lstrip() if p[4] else "\n"), "되돌림"
     out, k = cite_conclusion(answer)
     return out, (f"ID 붙임 {k}" if k else "")
+
+
+NO_REC_BASIS = "어떤 후보를 고를지 권고할 근거는 문서에 없습니다."
+
+
+def split_ext(answer: str) -> tuple[str, str]:
+    """📎 DB 밖 목록을 떼어 낸다 — 결론 바꾸기가 꼬리를 지우지 않게."""
+    k = (answer or "").find("📎")
+    return (answer, "") if k < 0 else (answer[:k].rstrip() + "\n", "\n" + answer[k:])
+
+
+def replace_concl_keep_ext(answer: str, text: str) -> str:
+    body, ext = split_ext(answer)
+    c = _find("결론", body)
+    return (body[:c.end()] + "\n" + text.strip() + "\n" + ext) if c else answer

@@ -90,12 +90,15 @@ from core.llm.agent_llm import (
 from core.collapse_llm_repetition import sanitize_llm_news_like_blob
 from core.llm.conclusion_rewrite import brief_findings, mark_combo_claims, rewrite_conclusion
 from core.llm.concl_ground import (
+    NO_REC_BASIS,
     cite_conclusion,
     concl_ground_active,
     drop_ungrounded,
     ensure_number,
     ground_model_kw,
+    replace_concl_keep_ext,
     restore_cited_conclusion,
+    split_ext,
 )
 from core.llm.item_rewrite import rewrite_items
 from core.llm.metric_check import drop_bare_scores, metric_check_active, metric_check_mode
@@ -1720,13 +1723,15 @@ def direct_answer_node(state: AgentState, *, config: RunnableConfig) -> dict:
                     # 직접 연구가 없으면 DB 밖(OpenAlex) 후보를 판정해 본문으로 올린다 (RAG_EXT_PROMOTE, ext_promote_1117)
                     if _agg_slots and (_agg in ("b", "c") or _ext_pref is not None) and ext_promote_active() and external_search_active():
                         _py = year_condition(user_request) if os.getenv("RAG_COND_CHECK", "0").strip() == "1" else None
+                        _ext_items = _ext_pref.result()[0] if _ext_pref is not None else None
                         rag_context, _doc_ids, _doc_labels, _promoted = promote_external(
-                            user_request, rag_query, rag_context, _doc_ids, _doc_labels, years=_py,
-                            items=_ext_pref.result()[0] if _ext_pref is not None else None)
+                            user_request, rag_query, rag_context, _doc_ids, _doc_labels, years=_py, items=_ext_items)
                         if _promoted:
                             _agg, _pick = aggregate(_doc_labels)
                             _conds = None  # 올린 문서까지 보고 조건을 다시 본다
-                        rag_trace.mark(chat_id, "ext_promote", promoted=_promoted)
+                        # 미리 찾은 OpenAlex 결과 수 — 0 이면 시간 초과 · 빈 응답(12-02 P05 흔들림 원인)
+                        rag_trace.mark(chat_id, "ext_promote", promoted=_promoted,
+                                       prefetched=None if _ext_items is None else len(_ext_items))
                 elif os.getenv("RAG_JUDGE_V2", "0").strip() == "1" and not image_base64:
                     # 질문 꼴(특정 연구 · 주제 추천)을 먼저 가리고 있음 · 부분 · 없음 (docs/experiments/judge_v2_1113)
                     _v2 = judge_presence_shared_v2(system_prompt, prompt, user_request, RAG_JUDGE_MODEL)
@@ -1928,11 +1933,19 @@ def direct_answer_node(state: AgentState, *, config: RunnableConfig) -> dict:
                 answer, _cd = drop_offbody_conclusion(answer, rag_context, user_request)
                 if _cd:
                     rag_trace.mark(chat_id, "concl_body", dropped=len(_cd))
+            _cg = {}
             if concl_ground_active() and not _keep_nodoc:  # 권고 문장 근거 · 수치 질문 숫자 (12-02 held-out 수정 1)
                 answer, _cg = drop_ungrounded(answer, user_request, ground_model_kw())
+                if _cg.get("전부 근거 없음"):  # 추천형 결론을 버리고 추천 규칙 없이 일반 결론 v2 로 → 탈락하면 고정 문장 (12-02 P01)
+                    _body, _ext_tail = split_ext(answer)
+                    _gen, _gst = rewrite_conclusion(_body, _rewrite_q, rag_context, _doc_ids, RAG_ANSWER_MODEL, rec=False)
+                    if _gst == "바꿈":
+                        answer, _cg["되돌림"] = _gen.rstrip() + "\n" + _ext_tail, "일반 결론"
+                    else:
+                        answer, _cg["되돌림"] = replace_concl_keep_ext(answer, NO_REC_BASIS), f"고정 문장({_gst})"
                 answer, _cgn = ensure_number(answer, user_request)
                 rag_trace.mark(chat_id, "concl_ground", **{k: v for k, v in _cg.items() if k != "raw"}, num=_cgn)
-            if concl_ground_active():  # '없음' 결론도 — 본론 인용 2+ 인데 결론 인용 0 → 다시 쓰기 전 결론 · 줄머리표 후보마다 [ID] (12-02 P01 · P05)
+            if concl_ground_active() and not str(_cg.get("되돌림", "")).startswith("고정"):  # '없음' 결론도 — 본론 인용 2+ 인데 결론 인용 0 → 다시 쓰기 전 결론 · 줄머리표 후보마다 [ID] (12-02 P01 · P05)
                 _rw_on = os.getenv("RAG_CONCLUSION_REWRITE", "0").strip() == "1" and not _keep_nodoc
                 answer, _cgr = restore_cited_conclusion(answer, _before if _rw_on else "")
                 answer, _cgb = cite_conclusion(answer)

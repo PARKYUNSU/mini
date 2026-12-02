@@ -35,7 +35,8 @@ def test_drop_ungrounded(monkeypatch):
             pass
 
         def invoke(self, msgs):
-            return type("R", (), {"content": "문장: 1\n후보: LinearRAG\n상황: 성능 향상이 우선인 경우\n판정: 근거 없음"})()
+            # 짝이 섞임 → 짝 빼기 호출도 같은 답을 받아 검사 탈락 → 문장째 지움
+            return type("R", (), {"content": "문장: 1\n후보: LEGO\n판정: 근거 있음\n\n문장: 1\n후보: LinearRAG\n상황: 성능 향상이 우선인 경우\n판정: 근거 없음"})()
 
     import langchain_ollama
     monkeypatch.setattr(langchain_ollama, "ChatOllama", Fake)
@@ -109,3 +110,40 @@ def test_drop_n_keeps_bullet_lines():
            "- 빠른 벡터화면 fastText를 고른다.  \n- 품질이 중요하면 Qwen3를 쓴다.\nB는 무관하다[2412.08194v1].\n")
     out, n = drop_n_cited(ans, {1: "D", 2: "N"}, {1: "2304.12329v1", 2: "2412.08194v1"})
     assert n == 2 and "고른다.  \n- 품질이" in out and "무관하다" not in out
+
+
+def test_all_ungrounded_flag(monkeypatch):
+    class Fake:
+        def __init__(self, **kw):
+            pass
+
+        def invoke(self, msgs):
+            return type("R", (), {"content": "문장: 1\n후보: LinearRAG\n판정: 근거 없음"})()
+
+    import langchain_ollama
+    monkeypatch.setattr(langchain_ollama, "ChatOllama", Fake)
+    out, info = cg.drop_ungrounded(ANS, "q 추천해줘", {"model": "x"})
+    assert out == ANS and info.get("전부 근거 없음")
+    fixed = cg.replace_concl_keep_ext(ANS, cg.NO_REC_BASIS)
+    assert cg.NO_REC_BASIS in fixed and "LinearRAG를 고려" not in fixed and fixed.count("📎") == 1
+
+
+def test_cut_sentences_under_limit():
+    from core.llm.conclusion_rewrite import cut_sentences
+    t = "가나다 [문서 1]. " * 60
+    c = cut_sentences(t)
+    assert 0 < len(c) <= 700 and c.endswith(".") and c.startswith("가나다")
+    assert cut_sentences("짧다.") == "짧다."
+
+
+def test_check_conclusion_number_word():
+    from core.llm.conclusion_rewrite import check_conclusion
+    blocks = {1: "spanning nine knowledge fields with 72.7% pass rate " * 2}
+    assert check_conclusion("OmniBench 는 9개 분야와 72.7% 를 보였다[문서 1]. 그래서 넓다.", blocks) == ""
+    assert check_conclusion("OmniBench 는 8개 분야를 다뤘다고 보고했다[문서 1]. 그래서 넓다.", blocks).startswith("문서 밖 숫자")
+
+
+def test_rec_sentences_wide_only_for_rec():
+    s = "• 충돌 증거가 있는 상황에서는 ConflictScore를 사용하여 과신된 주장을 감지할 수 있습니다."
+    assert not cg.rec_sentences(s)
+    assert cg.rec_sentences(s, wide=True) == [s]
