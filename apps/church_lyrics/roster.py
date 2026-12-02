@@ -308,9 +308,12 @@ def _paint(page_id, title, want) -> None:
 
 
 def show_hub(hub_id, today: date, url: str) -> None:
-    """허브: 파란 '매주 수요일' 안내 아래에 이번 달 표, 마지막 주일 다음 주에는 다음 달 표도. 지난 달 표는 휴지통으로."""
+    """허브: 이번 달 표, 마지막 주일 다음 주에는 다음 달 표도. 지난 달 표는 휴지통으로.
+    자리는 사람이 옮겨 둔 기존 표 자리(바로 앞 블록 뒤), 없으면 파란 '매주 수요일' 안내 아래."""
     blocks = notion.children(hub_id)
-    anchor = next((b["id"] for b in blocks if b["type"] == "callout" and "매주 수요일" in notion.block_text(b)), None)
+    anchor = next((blocks[i - 1]["id"] for i, b in enumerate(blocks) if i and b["type"] == "callout"
+                   and notion.block_text(b).startswith(MARK)), None) or \
+        next((b["id"] for b in blocks if b["type"] == "callout" and "매주 수요일" in notion.block_text(b)), None)
     months = [(today.year, today.month)]
     nxt = target_month(today)
     if nxt and nxt not in months:
