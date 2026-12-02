@@ -2117,6 +2117,9 @@ def context_abstract_chars() -> int:
         return _ABSTRACT_CHARS
 
 
+from core.rag.chunk_clean import chunk_clean_active, clean_chunk  # noqa: E402
+
+
 def _context_abstract_enabled() -> bool:
     return os.getenv("RAG_CONTEXT_ABSTRACT", "0").strip() == "1"
 
@@ -2185,7 +2188,10 @@ def _format_chroma_hits(
         pid = meta.get("paper_id", "")
         title = meta.get("title", "")
         header = f"[{pid}] {title}\n" if (pid or title) else ""
-        body = _fix_pdf_decimal(doc)[:1200] if doc else ""
+        body = _fix_pdf_decimal(doc) if doc else ""
+        if body and chunk_clean_active():  # 참고문헌 · Keywords 구간 빼기 (P4 12-02)
+            body = clean_chunk(body)
+        body = body[:1200]
         if _context_abstract_enabled():
             body = _with_abstract(body, meta.get("abstract") or "")
         prefix = f"{pub}\n" if pub else ""

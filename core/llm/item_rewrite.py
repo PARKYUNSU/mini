@@ -38,6 +38,22 @@ PROMPT = """[질문]
 - 전문 용어는 문서의 뜻 그대로 옮긴다(예: hallucination = 환각).
 {term_rule}- 한국어로. 논문 이름·번호·인용·머리말 없이 문장만 출력한다."""
 
+# RAG_ITEM_REWRITE_FRESH=1 (P4 12-02): [지금 항목] 을 주면 v13 이 그대로 베껴 '짧아짐'으로 탈락했다(D02 · D01).
+# 지금 항목 대신 "(아직 없음)" 을 주고, 질문이 묻는 요소를 먼저 쓰게 한다. 길이 · 숫자 검사는 그대로.
+_ASK_FIRST = "- 질문이 묻는 요소(비교 결과 · 지표 · 한계 · 조건)가 문서에 있으면 그것을 먼저 쓴다.\n"
+
+
+def item_rewrite_fresh_active() -> bool:
+    return os.getenv("RAG_ITEM_REWRITE_FRESH", "0").strip() == "1"
+
+
+def rewrite_prompt(question: str, block: str, item: str) -> str:
+    """항목 다시 쓰기 · 칸 채우기 공용 프롬프트. 플래그가 켜지면 지금 항목을 숨기고 질문 요소 규칙을 더한다."""
+    if item_rewrite_fresh_active():
+        return PROMPT.format(question=question, block=block, item="(아직 없음)", term_rule=_ASK_FIRST + term_rule())
+    return PROMPT.format(question=question, block=block, item=item, term_rule=term_rule())
+
+
 _NAME = re.compile(r"^((?:<b>[^<\n]+</b>|\*\*[^*\n]+\*\*)\s*[:：]?\s*)")
 _BLOCK_MAX = 2500
 
@@ -94,7 +110,7 @@ def rewrite_items(
         name = (_NAME.match(text) or [""])[0]
         old = text[len(name):]
         try:
-            msg = PROMPT.format(question=question, block=src.strip()[:_BLOCK_MAX], item=_CITED.sub("", old).strip(), term_rule=term_rule())
+            msg = rewrite_prompt(question, src.strip()[:_BLOCK_MAX], _CITED.sub("", old).strip())
             new = str(llm.invoke([SystemMessage(content=SYSTEM), HumanMessage(content=msg)]).content or "").strip()
         except Exception as exc:  # 항목을 못 바꿔도 답은 낸다
             print(f"[DEBUG] item_rewrite 실패: {type(exc).__name__}: {str(exc)[:120]}")

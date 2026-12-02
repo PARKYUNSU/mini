@@ -79,8 +79,8 @@ def fill_missing_slots(
 
     from core.config.agent_config import ollama_kwargs
     from core.llm.body_numbers import _blocks
-    from core.llm.format_fix import _REF_TITLE, _short_title, term_rule
-    from core.llm.item_rewrite import _BLOCK_MAX, PROMPT, SYSTEM, check_item
+    from core.llm.format_fix import _REF_TITLE, _short_title
+    from core.llm.item_rewrite import _BLOCK_MAX, SYSTEM, check_item, rewrite_prompt
 
     by = _blocks(rag_context, doc_ids)
     titles = dict(_REF_TITLE.findall(rag_context or ""))
@@ -93,7 +93,7 @@ def fill_missing_slots(
             stats["블록 없음"] = stats.get("블록 없음", 0) + 1
             continue
         try:
-            msg = PROMPT.format(question=question, block=src.strip()[:_BLOCK_MAX], item="(아직 없음)", term_rule=term_rule())
+            msg = rewrite_prompt(question, src.strip()[:_BLOCK_MAX], "(아직 없음)")
             text = str(llm.invoke([SystemMessage(content=SYSTEM), HumanMessage(content=msg)]).content or "").strip()
         except Exception as exc:  # 칸을 못 채워도 답은 낸다
             print(f"[DEBUG] slot_fill 실패: {type(exc).__name__}: {str(exc)[:120]}")

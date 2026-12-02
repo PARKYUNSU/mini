@@ -118,14 +118,46 @@ def brief_findings(text: str, max_chars: int) -> str:
     return " ".join(keep[i] for i in sorted(keep)) if keep else re.sub(r"\s+", " ", text).strip()[:max_chars]
 
 
+def findings_abs_only_active() -> bool:
+    return os.getenv("RAG_FINDINGS_ABS_ONLY", "0").strip() == "1"
+
+
+# 참고문헌 꼴 — "(2011)" · "VLDB Endowment 4, 10 (2011), 622–633." · "[59] Wang …" (P4 진단 12-02: D02 결과 문장이 참고문헌 3줄)
+_REF_YEAR = re.compile(r"\((?:19|20)\d{2}[a-z]?\)")
+_REF_LIKE = re.compile(r"^\s*(?:-\s*)?\[\d{1,3}\]\s|\b(?:Proceedings|In\s+_?[A-Z]{2,}|arXiv preprint|Endowment|pp\.)\b|\d+\s*,\s*\d+\s*\((?:19|20)\d{2}\)|\d{2,4}\s*[–-]\s*\d{2,4}\.?$")
+
+
+_RELEASE = re.compile(r"https?://|github\.com|\b(?:we|our)\s+(?:release|make|open-source)|(?:code|data)\s+(?:is|are)\s+(?:publicly\s+)?available", re.I)
+_FUTURE = re.compile(r"future (?:work|research|directions?)|\bmotivat", re.I)
+_MATCHER = re.compile(r"match(?:er|ers|ing)\b", re.I)
+_COMPARE = re.compile(r"outperform|advantage|superior|surpass|better|worse|than\b", re.I)
+# 초록 결과 문장인데 기존 동사 목록에 없던 꼴 — "retain a consistent advantage" (P4 D02)
+_RESULT_RE_EXTRA = re.compile(r"advantage|superior|critical|effective|robust|consistent(?:ly)?\b", re.I)
+
+
 def extract_findings(block: str) -> tuple[list[str], str]:
-    """블록에서 ``(결과 문장 ≤3, 대상 문장)``. 머리(번호 · 거리 · 날짜 · ID 제목) 뒤 본문만 본다."""
+    """블록에서 ``(결과 문장 ≤3, 대상 문장)``. 머리(번호 · 거리 · 날짜 · ID 제목) 뒤 본문만 본다.
+
+    RAG_FINDINGS_ABS_ONLY=1: ``[초록]`` 이 있으면 초록 안에서만 고르고, 참고문헌 꼴 문장은 빼고 연도 괄호는 수치로 안 본다
+    (P4 진단 12-02 — 같은 점수면 뒤쪽을 고르는 규칙 때문에 초록 뒤 본문 청크 · 참고문헌이 이겼다)."""
     lines = block.split("\n")
     k = next((i for i, l in enumerate(lines) if re.match(r"\[\d{4}\.\d{4,5}", l)), -1)
-    sents = _sentences("\n".join(lines[k + 1:]))
+    body = "\n".join(lines[k + 1:])
+    fix = findings_abs_only_active()
+    if fix and "[초록] " in body:
+        body = body.split("[초록] ", 1)[1].split("\n\n", 1)[0]
+    sents = _sentences(body)
     # 첫 문장은 배경이라 뺀다. 결과 수치가 있는 문장 > 결과 동사 문장, 같은 점수면 뒤쪽(초록 끝에 결과가 많다)
-    score = {i: 2 * bool(_RESULT_NUM.search(x)) + bool(_RESULT_RE.search(x)) for i, x in enumerate(sents) if i}
-    top = sorted((i for i in score if score[i]), key=lambda i: (-score[i], -i))[:3]
+    if fix:
+        sents = [x for x in sents if not _REF_LIKE.search(x) and not _RELEASE.search(x)] or sents
+        # 'matcher' 가 match 에 걸리지 않게 · 비교 결과(outperform · advantage · than) 문장에 +1 (P4 D02)
+        score = {i: 2 * bool(_RESULT_NUM.search(_REF_YEAR.sub(" ", x)))
+                 + bool(_RESULT_RE.search(_MATCHER.sub(" ", x)) or _RESULT_RE_EXTRA.search(x))
+                 + bool(_COMPARE.search(x)) - bool(_FUTURE.search(x)) for i, x in enumerate(sents) if i}
+    else:
+        score = {i: 2 * bool(_RESULT_NUM.search(x)) + bool(_RESULT_RE.search(x)) for i, x in enumerate(sents) if i}
+    # 초록만 볼 때는 결과 문장이 여럿 동점이라 4개까지 (P4 D02: 3개면 cross-encoder 문장이 밀렸다)
+    top = sorted((i for i in score if score[i] > 0), key=lambda i: (-score[i], -i))[:4 if fix else 3]
     res = [sents[i] for i in sorted(top)] or sents[-2:]
     dom = next((x for r in _DOMAIN_RES for x in sents if r.search(x)), "")
     return res, dom
