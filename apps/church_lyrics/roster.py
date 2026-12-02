@@ -197,19 +197,20 @@ MARK = "[자동 일정] "
 def grid(year: int, month: int) -> list[list[str]]:
     """단톡방 표 꼴: 머리줄 + 주일마다 한 줄. 이름은 성을 뺍니다, 빈 칸은 ''."""
     have = rows(year, month)
-    out = [["Schedule", *ROLES]]
+    out = [["Schedule", *(f"{HEAD_MARKS[r]} {r}" for r in ROLES)]]
     for d in sorted(have):
         out.append([f"{d.month:02d}/{d.day:02d}", *[(n or "")[-2:] for n in (_select(have[d], p) for p in ROLES.values())]])
     return out
 
 
-# 머리줄은 파트마다 다른 색(팀원이 자기 열을 색으로 찾게), '-' 칸은 회색 글자로 흐리게
-HEAD_COLORS = ["default", "blue_background", "green_background", "orange_background", "purple_background"]
+# 머리줄은 파트마다 다른 색 네모(팀원이 자기 열을 색으로 찾게), '-' 칸은 회색 글자로 흐리게.
+# 노션 API 는 표 칸·열 배경색을 받지 않고(12-02 확인), 글자 배경색은 다크 모드에서 안 보여 네모를 씁니다
+HEAD_MARKS = {"DP": "🟦", "CP": "🟩", "AD": "🟧", "TD": "🟪"}
 
 
 def _ann(i, j, text):
     if i == 0:
-        return {"bold": True, "color": HEAD_COLORS[j]}
+        return {"bold": True}
     return {"color": "gray"} if text == "-" else {}
 
 
