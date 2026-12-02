@@ -16,7 +16,7 @@ class NotionError(RuntimeError):
     pass
 
 
-def call(method, path, body=None, retries=4):
+def call(method, path, body=None, retries=4, version=VERSION):
     data = json.dumps(body).encode() if body is not None else None
     for attempt in range(retries):
         req = urllib.request.Request(
@@ -25,7 +25,7 @@ def call(method, path, body=None, retries=4):
             data=data,
             headers={
                 "Authorization": "Bearer " + os.environ["NOTION_TOKEN"],
-                "Notion-Version": VERSION,
+                "Notion-Version": version,
                 "Content-Type": "application/json",
             },
         )

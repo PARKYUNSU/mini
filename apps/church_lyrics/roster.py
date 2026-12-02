@@ -203,15 +203,16 @@ def grid(year: int, month: int) -> list[list[str]]:
     return out
 
 
-# 파트마다 열 글자색, '-' 칸은 회색. 노션 화면의 '열 배경색'은 API 로 읽지도 쓰지도 못하고(12-02 확인)
-# 글자 배경색은 글자 뒤 작은 상자로만 보여 글자색을 씁니다. 열 배경은 사람이 화면에서 칠하면 남습니다
-COL_COLORS = ["default", "blue", "green", "orange", "purple"]
+# 파트마다 열 배경색(팀원이 자기 열을 색으로 찾게), '-' 칸은 회색 글자. 열 배경색은 블록 API 에 없어
+# 마크다운 API(Notion-Version 2026-12-01)의 <colgroup> 으로 넣습니다. 칸 글자를 고쳐도 열 색은 남습니다(12-02 확인)
+COL_COLORS = ["", "blue_bg", "green_bg", "orange_bg", "purple_bg"]
+MD_VERSION = "2026-12-01"
 
 
 def _ann(i, j, text):
     if i == 0:
-        return {"bold": True, "color": COL_COLORS[j]}
-    return {"color": "gray" if text == "-" else COL_COLORS[j]}
+        return {"bold": True}
+    return {"color": "gray"} if text == "-" else {}
 
 
 def _cell(text, ann):
@@ -223,9 +224,12 @@ def _row(i, r):
 
 
 def _same(cells, i, r):
-    """글자와 색이 모두 같은지. 색만 바뀌어도 다시 씁니다."""
-    got = [(notion.plain(c), c[0]["annotations"].get("color", "default") if c else "default") for c in cells]
-    return got == [(t, _ann(i, j, t).get("color", "default") if t else "default") for j, t in enumerate(r)]
+    """글자·색·굵기가 모두 같은지. 꾸밈만 바뀌어도 다시 씁니다."""
+    def look(c):
+        a = c[0]["annotations"] if c else {}
+        return a.get("color", "default"), a.get("bold", False)
+    got = [(notion.plain(c), *look(c)) for c in cells]
+    return got == [(t, *look(_cell(t, _ann(i, j, t)))) for j, t in enumerate(r)]
 
 
 def show(parent_id, year, month, after=None, url="", note=""):
@@ -246,6 +250,7 @@ def show(parent_id, year, month, after=None, url="", note=""):
             "rich_text": rich, "icon": {"emoji": "📅"}, "color": "gray_background", "children": [table]}}], after=after)
         box = next(b for b in notion.children(parent_id)
                    if b["type"] == "callout" and notion.block_text(b).startswith(title))
+        _paint(parent_id, title, want)
         return box["id"], True
     table = next(b for b in notion.children(box["id"]) if b["type"] == "table")
     have = notion.children(table["id"])
@@ -257,7 +262,34 @@ def show(parent_id, year, month, after=None, url="", note=""):
         elif not _same(have[i]["table_row"]["cells"], i, r):
             notion.call("PATCH", f"/blocks/{have[i]['id']}", {"table_row": _row(i, r)["table_row"]})
             changed = True
+    _paint(parent_id, title, want)
     return box["id"], changed
+
+
+def table_md(want) -> str:
+    """열 배경색을 넣은 노션 마크다운 표."""
+    cols = "".join(f'<col color="{c}" />' if c else "<col />" for c in COL_COLORS[:len(want[0])])
+    out = ['<table header-row="true">', f"<colgroup>{cols}</colgroup>"]
+    for i, r in enumerate(want):
+        cell = (lambda t: f"<b>{t}</b>") if i == 0 else (lambda t: '<span color="gray">-</span>' if t == "-" else t)
+        out.append("<tr>" + "".join(f"<td>{cell(t) if t else ''}</td>" for t in r) + "</tr>")
+    return "\n".join(out + ["</table>"])
+
+
+def _paint(page_id, title, want) -> None:
+    """콜아웃 안 표에 열 색이 없으면(새로 만든 표) 열 색을 넣은 표로 바꿉니다."""
+    path = f"/pages/{page_id}/markdown"
+    md = notion.call("GET", path, version=MD_VERSION)["markdown"]
+    at = md.find(title.replace("[", "\\[").replace("]", "\\]"))
+    end = md.find("</callout>", at)
+    if at < 0 or end < 0 or "<colgroup>" in md[at:end]:
+        return
+    start = md.find("\n|", at, end)
+    if start < 0:
+        return
+    old = "\n".join(ln for ln in md[start + 1:end].split("\n") if ln.startswith("|"))
+    notion.call("PATCH", path, {"type": "update_content", "markdown_version": "v2", "update_content": {
+        "content_updates": [{"old_str": old, "new_str": table_md(want)}]}}, version=MD_VERSION)
 
 
 def show_hub(hub_id, today: date, url: str) -> None:

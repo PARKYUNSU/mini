@@ -63,15 +63,22 @@ def test_grid_short_names_dash_and_blank(monkeypatch):
     assert roster.grid(2026, 12) == [["Schedule", "DP", "CP", "AD", "TD"], ["12/06", "다은", "", "주환", "-"]]
 
 
-def test_row_colors_each_column_and_grays_dash():
+def test_row_bold_head_and_grays_dash():
     from apps.church_lyrics.roster import _row, _same
 
     head = _row(0, ["Schedule", "DP"])["table_row"]["cells"]
-    assert head[1][0]["annotations"] == {"bold": True, "color": "blue"}
+    assert head[1][0]["annotations"] == {"bold": True}
     body = _row(1, ["12/06", "다은", "", "주환", "-"])["table_row"]["cells"]
     assert body[2] == [] and body[4][0]["annotations"] == {"color": "gray"}
-    assert body[1][0]["annotations"] == {"color": "blue"} and body[3][0]["annotations"] == {"color": "orange"}
     got = [[{"plain_text": c[0]["text"]["content"], "annotations": c[0]["annotations"]}] if c else [] for c in body]
     assert _same(got, 1, ["12/06", "다은", "", "주환", "-"])  # 노션이 돌려주는 꼴
-    plain_dash = [[{"plain_text": "-", "annotations": {"color": "default"}}]]
-    assert not _same(plain_dash, 1, ["-"])  # 색만 달라도 다시 씀
+    assert not _same([[{"plain_text": "-", "annotations": {"color": "default"}}]], 1, ["-"])  # 색만 달라도 다시 씀
+    assert not _same([[{"plain_text": "DP", "annotations": {"bold": False}}]], 0, ["DP"])
+
+
+def test_table_md_colors_columns():
+    from apps.church_lyrics.roster import table_md
+
+    md = table_md([["Schedule", "DP", "CP", "AD", "TD"], ["12/06", "다은", "", "주환", "-"]])
+    assert '<colgroup><col /><col color="blue_bg" /><col color="green_bg" />' in md
+    assert "<td><b>DP</b></td>" in md and '<td><span color="gray">-</span></td>' in md and "<td></td>" in md
