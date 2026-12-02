@@ -52,6 +52,7 @@ def partial_wording(answer: str) -> tuple[str, int]:
 # --- S7 용어 · 항목 제목 (RAG_TERM_FIX, docs/experiments/term_fix_1118) ---
 # 저장 답 2,551개(11-18)에서 실제로 나온 잘못된 음차만. 뒤 조사는 그대로 둔다.
 _JONG = {"를": "을", "가": "이", "는": "은", "와": "과", "로": "으로"}  # 받침 없는 말 뒤 조사 → 받침 있는 말 뒤 조사
+_JONG_REV = {v: k for k, v in _JONG.items()}  # 받침 있는 말 → 없는 말
 _TERMS = [
     (re.compile(r"(?:차킹|채킹|청크링)"), "청킹"),  # chunking
     (re.compile(r"허할루시네이션"), "환각"),
@@ -87,6 +88,14 @@ _TERMS = [
     (re.compile(r"규격(?=에서)"), "모형 설정"),
     (re.compile(r"허풍\s*\(\s*~?\s*puffery\s*\)"), "과장 표현(puffery)"),
     (re.compile(r"허풍"), "과장 표현"),
+    # 12-02 held-out 피드백 용어 — surrogate(이름 대체물) · ontology population · judge-guided · 온톨로지 오타.
+    # 영어 surrogate · population 은 두는데, 'surrogate model'(대리 모델) · 'population'(모집단) 뜻이 따로 있어서다.
+    (re.compile(r"(?:서브게이트|서로대용)(?:(를|가|는|와|로)(?![가-힣]))?"),
+     lambda m: "대체 이름" + _JONG.get(m.group(1) or "", m.group(1) or "")),
+    (re.compile(r"(?:온톨로지\s*)?포플레이션(?:(을|이|은|과|으로)(?![가-힣]))?"),
+     lambda m: "인스턴스 채우기" + _JONG_REV.get(m.group(1) or "", m.group(1) or "")),
+    (re.compile(r"온톨로리|오로니톨로지"), "온톨로지"),
+    (re.compile(r"판사\s*유도"), "판정자 유도"), (re.compile(r"(?<![A-Za-z0-9-])judge-guided(?![A-Za-z0-9-])"), "판정자 유도"),
 ]
 _ITEM = re.compile(r"^(\s*\d+\.\s+)(.*)$")
 _HANGUL = re.compile(r"[가-힣]")
@@ -107,6 +116,9 @@ def fix_terms(answer: str, source: str = "") -> tuple[str, int]:
         answer, k = pat.subn(rep, answer or "")
         n += k
     # 'semantic' · 'sanitization' 을 '세미틱' 으로 옮긴 꼴(12-01 W03) — 컨텍스트에 있는 쪽으로. 둘 다 있으면 뒤 낱말로 의미 쪽만
+    if re.search(r"(?i)\bpopulation\b", source or "") and re.search(r"(?i)ontolog", source or ""):  # 'population' 을 인구조사로 (12-02 P11)
+        answer, k = re.subn(r"인구\s?조사", "인스턴스 채우기", answer)
+        n += k
     sem, san = re.search(r"[Ss]emantic", source or ""), re.search(r"[Ss]anitiz", source or "")
     if sem and not san:
         answer, k = re.subn(r"세미틱", "의미", answer)

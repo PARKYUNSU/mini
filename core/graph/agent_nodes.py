@@ -89,6 +89,7 @@ from core.llm.agent_llm import (
 )
 from core.collapse_llm_repetition import sanitize_llm_news_like_blob
 from core.llm.conclusion_rewrite import brief_findings, mark_combo_claims, rewrite_conclusion
+from core.llm.concl_ground import concl_ground_active, drop_ungrounded, ensure_number, ground_model_kw
 from core.llm.item_rewrite import rewrite_items
 from core.llm.metric_check import drop_bare_scores, metric_check_active, metric_check_mode
 from core.llm.slot_fill import (
@@ -1895,6 +1896,10 @@ def direct_answer_node(state: AgentState, *, config: RunnableConfig) -> dict:
                 answer, _cd = drop_offbody_conclusion(answer, rag_context, user_request)
                 if _cd:
                     rag_trace.mark(chat_id, "concl_body", dropped=len(_cd))
+            if concl_ground_active() and not _keep_nodoc:  # 권고 문장 근거 · 수치 질문 숫자 (12-02 held-out 수정 1)
+                answer, _cg = drop_ungrounded(answer, user_request, ground_model_kw())
+                answer, _cgn = ensure_number(answer, user_request)
+                rag_trace.mark(chat_id, "concl_ground", **{k: v for k, v in _cg.items() if k != "raw"}, num=_cgn)
             if _agg_slots and _agg == "c":
                 answer, _ = strip_no_doc_ids(answer)
             if _conds:

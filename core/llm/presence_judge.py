@@ -35,8 +35,14 @@ PROMPT = """아래 [참고 문서]는 사용자의 질문으로 검색한 논문
 # 맞지 않아 판정이 `없음` 을 남발한다(real_eval_1013 §5). `RAG_PRESENCE_GATE=1` 이면 이런 질문은 판정을 건너뛴다.
 _GATE_NUM = re.compile(r"몇\s*(%|퍼센트|배|개|점|명|위)|몇\s*%|얼마나|정확도가|성공률|수치|\d+\s*%")
 # "A랑 B 중 어느 쪽이 더 좋아?" 도 비교다 — 빠져서 판정이 돌고 '없음' 이 나왔다 (cross_metric_1113)
-_GATE_CMP = re.compile(r"차이|비교|어떻게 달라|뭐가 달라|다른 거야|vs\.?|\S+(랑|이랑|와|과)\s+\S+.*(차이|비교|달라|다른)"
-                       r"|어느 쪽|어느 게|어느게|중에? 어느|\S(?:랑|이랑|하고|와|과)\s+\S+\s+중(?:에)?\s")
+# 12-02 held-out: 낱말 '비교' 만으로 걸려 "비교할 후보 쌍"(P01) · "비교해 평가한 연구"(P05) · "비교한 연구 있어?"(P10) 가
+# 판정을 건너뛰었다. 두 대상의 우열을 묻는 꼴(…중 뭐가 나아 · A vs B · 비교해줘)만 잡는다. "A나 B" · "비교한 연구" 는 일반 판정.
+# "임베딩 유사도랑 LLM 분류 중 뭐가 나아"(W01 · D02)는 '중' 앞이 두 낱말이라 옛 규칙에서 빠져 있었다.
+_GATE_CMP_OLD = re.compile(r"차이|비교|어떻게 달라|뭐가 달라|다른 거야|vs\.?|\S+(랑|이랑|와|과)\s+\S+.*(차이|비교|달라|다른)"
+                           r"|어느 쪽|어느 게|어느게|중에? 어느|\S(?:랑|이랑|하고|와|과)\s+\S+\s+중(?:에)?\s")
+_CMP_ASK = r"비교\s*(?:좀\s*)?(?:해|하여)?\s*(?:줘|주세요|주라|주실|봐|부탁)"
+_GATE_CMP = re.compile(rf"차이|어떻게 달라|뭐가 달라|다른 거야|vs\.?|{_CMP_ASK}|\S+(랑|이랑|와|과)\s+\S+.*(차이|달라|다른)"
+                       r"|어느 쪽|어느 게|어느게|중(?:에서?)?\s*(?:어느|뭐가|무엇이|어떤\s*(?:게|것이|쪽))")
 _GATE_LIST = re.compile(r"논문들|연구들|동향|정리해|트렌드|\d+\s*개\s*(찾|알려)|목록|방향으로 가")
 # 열린 요청(추천 · 아무거나 · N편)도 "특정 연구 하나"가 아니라 판정이 거짓 '없음'을 낸다(judge_none_1103 — 5/5).
 # 목록 모드는 켜지 않고 판정만 건너뛴다(`RAG_OPEN_GATE`, docs/experiments/open_gate_1103). "추천 시스템" 같은 주제어는 안 잡게 동사꼴만.
@@ -48,7 +54,8 @@ _GATE_OPEN = re.compile(r"추천\s*(해|좀|부탁)|아무\s*(거나|논문|연�
 def gate_types(question: str) -> list[str]:
     """질문이 걸리는 유형 이름들(num·cmp·list). 비어 있으면 판정 대상."""
     q = question or ""
-    got = [n for n, r in (("num", _GATE_NUM), ("cmp", _GATE_CMP), ("list", _GATE_LIST)) if r.search(q)]
+    cmp = _GATE_CMP if os.getenv("RAG_CMP_GATE_STRICT", "0").strip() == "1" else _GATE_CMP_OLD
+    got = [n for n, r in (("num", _GATE_NUM), ("cmp", cmp), ("list", _GATE_LIST)) if r.search(q)]
     if os.getenv("RAG_QTYPE_CLF", "0").strip() == "1":
         # 분류기 (docs/experiments/qtype_1102) — 수치 · 비교는 분류기만, 목록은 정규식과 합친다(정규식 쪽이 정밀함)
         from core.llm.qtype import predict

@@ -255,6 +255,7 @@ def replace_conclusion(answer: str, text: str) -> str:
 
 
 from core.llm.doc_judge import REC_CONCL_RULE, is_recommend  # noqa: E402
+from core.llm.concl_ground import GROUND_RULE, NUM_RULE, asks_number, body_number_sentences, concl_ground_active  # noqa: E402
 
 
 def rewrite_conclusion(
@@ -277,9 +278,15 @@ def rewrite_conclusion(
         rule = term_rule()
         if is_recommend(question):  # 추천형은 결론을 상황별 권고로 (RAG_REC_MODE, 6차 피드백 P3)
             rule += REC_CONCL_RULE
+            if concl_ground_active():  # 상황은 그 후보 논문에 적힌 것만 (12-02 held-out P01 · P09)
+                rule += GROUND_RULE
+        nums = body_number_sentences(answer) if concl_ground_active() and asks_number(question) else []
+        if nums:  # 수치를 묻는 질문 — 본론의 숫자 문장을 넘긴다 (12-02 held-out P02)
+            rule += NUM_RULE
         if must and os.getenv("RAG_CONCL_CHECK", "0").strip() == "1":
             rule += "- 다음 논문은 모두 한 번 이상 인용한다: " + ", ".join(f"[문서 {n}]" for n in sorted(must)) + "\n"
-        prompt = PROMPT_V2.format(question=question, findings=_findings_text(blocks), term_rule=rule)
+        findings = _findings_text(blocks) + ("\n\n[본론의 수치 문장]\n" + "\n".join(nums) if nums else "")
+        prompt = PROMPT_V2.format(question=question, findings=findings, term_rule=rule)
     else:
         prompt = PROMPT.format(
             question=question, blocks=RAG_HIT_SEP.join(blocks.values()), body=answer[b.end():c.start()].strip()
