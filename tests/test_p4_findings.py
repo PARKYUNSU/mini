@@ -84,3 +84,9 @@ def test_metric_log_mode(monkeypatch):
     a = "<b>본론</b>\n1. <b>R</b>: GraphRAG가 평균 +27.23의 성능 향상을 보였다. [2604.09666v1]\n"
     _, st = drop_bare_scores(a)
     assert st["숫자"] and st["숫자"][0]["지움"] and "27.23" in st["숫자"][0]["숫자"]
+
+
+def test_check_item_kana():
+    from core.llm.item_rewrite import check_item
+    txt = "이 연구는 생성형 대형 언어 모델을 오ント로지 정렬에 적용하여 개념 동등성 매핑을 식별하는 것을 조사하고, OAEI Bio-ML 트랙의 어려운 하위 집합에서 제로샷 성능을 평가했다."
+    assert check_item(txt, "", "src") == "가나"

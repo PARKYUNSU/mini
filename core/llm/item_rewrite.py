@@ -84,6 +84,8 @@ def check_item(text: str, old: str, src: str) -> str:
         return "길이"
     if hanzi_count(text):
         return "한자"
+    if re.search(r"[\u3040-\u30ff]", text):  # 가나 섞임 '오ント로지' (12-02 W02)
+        return "가나"
     if format_fix_active() and _GLUED.search(text):
         return "섞인 글자"
     if len(text) <= len(_CITED.sub("", old).strip()):
