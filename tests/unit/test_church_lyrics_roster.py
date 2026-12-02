@@ -90,6 +90,7 @@ def test_roster_sync_redraws_only_when_db_changed(monkeypatch, tmp_path):
     from apps.church_lyrics import jobs
 
     monkeypatch.setenv("NOTION_ROSTER_DB_ID", "db")
+    monkeypatch.delenv("NOTION_SPECIAL_DB_ID", raising=False)
     monkeypatch.setattr(jobs, "ROSTER_STAMP", tmp_path / "stamp.txt")
     edited = ["2026-12-02T14:00:00.000Z"]
     monkeypatch.setattr(jobs.notion, "query", lambda *a, **k: [{"last_edited_time": edited[0]}])

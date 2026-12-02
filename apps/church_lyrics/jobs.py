@@ -16,7 +16,7 @@ import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import compare, notion, propresenter, roster, setlist, sources
+from . import special, compare, notion, propresenter, roster, setlist, sources
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 KST = timezone(timedelta(hours=9))
@@ -333,6 +333,8 @@ def show_roster(pages=None) -> int:
         for page in (pages or recent_pages())[:2]:
             day = datetime.fromisoformat(sunday_of(page)).date()
             roster.show_sunday(page["id"], day, url)
+            if os.getenv("NOTION_SPECIAL_DB_ID") and special.show_sunday(page["id"], day):
+                print("특송 반영:", day)
             if roster.sync_week(page, day):
                 print("담당 반영:", day)
     except notion.NotionError as e:  # 일정 표가 실패해도 가사 저장은 끝난 상태로
@@ -348,8 +350,12 @@ def roster_sync_job(now=None) -> int:
     """2분마다: 사역 일정 DB 가 바뀌었을 때만 표를 다시 그립니다. 안 바뀌면 아무것도 찍지 않습니다."""
     if not os.getenv("NOTION_ROSTER_DB_ID"):
         return 0
-    top = notion.query(roster._db(), {"sorts": [{"timestamp": "last_edited_time", "direction": "descending"}]}, limit=1)
-    stamp = top[0]["last_edited_time"] if top else ""
+    stamps = []
+    for db in (roster._db(), os.getenv("NOTION_SPECIAL_DB_ID")):  # 사역 일정 · 특송 신청 중 하나라도 바뀌면
+        if db:
+            top = notion.query(db, {"sorts": [{"timestamp": "last_edited_time", "direction": "descending"}]}, limit=1)
+            stamps.append(top[0]["last_edited_time"] if top else "")
+    stamp = max(stamps) if stamps else ""
     old = ROSTER_STAMP.read_text().strip() if ROSTER_STAMP.is_file() else ""
     now = now or datetime.now(timezone.utc)
     # 노션 수정 시각은 분 단위라 같은 분에 또 고치면 시각이 그대로 → 최근 3분 안 수정이면 늘 다시 그림
@@ -362,6 +368,8 @@ def roster_sync_job(now=None) -> int:
         ROSTER_STAMP.parent.mkdir(parents=True, exist_ok=True)
         ROSTER_STAMP.write_text(stamp + "\n")
         alert_issues()
+        if os.getenv("NOTION_SPECIAL_DB_ID"):
+            special.alert_new()
     return rc
 
 
