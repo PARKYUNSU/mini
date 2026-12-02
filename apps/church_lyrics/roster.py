@@ -203,13 +203,28 @@ def grid(year: int, month: int) -> list[list[str]]:
     return out
 
 
-def _cell(text, head=False):
-    ann = {"bold": True, "color": "blue_background"} if head else {}
+# 머리줄은 파트마다 다른 색(팀원이 자기 열을 색으로 찾게), '-' 칸은 회색 글자로 흐리게
+HEAD_COLORS = ["default", "blue_background", "green_background", "orange_background", "purple_background"]
+
+
+def _ann(i, j, text):
+    if i == 0:
+        return {"bold": True, "color": HEAD_COLORS[j]}
+    return {"color": "gray"} if text == "-" else {}
+
+
+def _cell(text, ann):
     return [{"type": "text", "text": {"content": text}, "annotations": ann}] if text else []
 
 
-def _row(cells, head=False):
-    return {"type": "table_row", "table_row": {"cells": [_cell(c, head) for c in cells]}}
+def _row(i, r):
+    return {"type": "table_row", "table_row": {"cells": [_cell(c, _ann(i, j, c)) for j, c in enumerate(r)]}}
+
+
+def _same(cells, i, r):
+    """글자와 색이 모두 같은지. 색만 바뀌어도 다시 씁니다."""
+    got = [(notion.plain(c), c[0]["annotations"].get("color", "default") if c else "default") for c in cells]
+    return got == [(t, _ann(i, j, t).get("color", "default") if t else "default") for j, t in enumerate(r)]
 
 
 def show(parent_id, year, month, after=None, url="", note=""):
@@ -225,7 +240,7 @@ def show(parent_id, year, month, after=None, url="", note=""):
         rich.append({"type": "text", "text": {"content": "불가 날짜 입력하기", "link": {"url": url}}})
         table = {"type": "table", "table": {"table_width": len(want[0]), "has_column_header": True,
                                             "has_row_header": False,
-                                            "children": [_row(r, i == 0) for i, r in enumerate(want)]}}
+                                            "children": [_row(i, r) for i, r in enumerate(want)]}}
         notion.append(parent_id, [{"type": "callout", "callout": {
             "rich_text": rich, "icon": {"emoji": "📅"}, "color": "gray_background", "children": [table]}}], after=after)
         box = next(b for b in notion.children(parent_id)
@@ -236,10 +251,10 @@ def show(parent_id, year, month, after=None, url="", note=""):
     changed = False
     for i, r in enumerate(want):
         if i >= len(have):
-            notion.append(table["id"], [_row(r)])
+            notion.append(table["id"], [_row(i, r)])
             changed = True
-        elif [notion.plain(c) for c in have[i]["table_row"]["cells"]] != r:
-            notion.call("PATCH", f"/blocks/{have[i]['id']}", {"table_row": {"cells": [_cell(c, i == 0) for c in r]}})
+        elif not _same(have[i]["table_row"]["cells"], i, r):
+            notion.call("PATCH", f"/blocks/{have[i]['id']}", {"table_row": _row(i, r)["table_row"]})
             changed = True
     return box["id"], changed
 

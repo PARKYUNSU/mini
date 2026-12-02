@@ -61,3 +61,16 @@ def test_grid_short_names_dash_and_blank(monkeypatch):
     page = {"properties": {"DP 카메라": sel("안다은"), "CP 자막": sel(None), "AD 음향": sel("주환"), "TD 서브": sel("-")}}
     monkeypatch.setattr(roster, "rows", lambda y, m: {date(2026, 12, 6): page})
     assert roster.grid(2026, 12) == [["Schedule", "DP", "CP", "AD", "TD"], ["12/06", "다은", "", "주환", "-"]]
+
+
+def test_row_colors_head_per_part_and_grays_dash():
+    from apps.church_lyrics.roster import _row, _same
+
+    head = _row(0, ["Schedule", "DP", "CP", "AD", "TD"])["table_row"]["cells"]
+    assert len({c[0]["annotations"]["color"] for c in head[1:]}) == 4
+    body = _row(1, ["12/06", "다은", "", "주환", "-"])["table_row"]["cells"]
+    assert body[2] == [] and body[4][0]["annotations"] == {"color": "gray"}
+    got = [[{"plain_text": c[0]["text"]["content"], "annotations": c[0]["annotations"]}] if c else [] for c in body]
+    assert _same(got, 1, ["12/06", "다은", "", "주환", "-"])  # 노션이 돌려주는 꼴
+    plain_dash = [[{"plain_text": "-", "annotations": {"color": "default"}}]]
+    assert not _same(plain_dash, 1, ["-"])  # 색만 달라도 다시 씀
