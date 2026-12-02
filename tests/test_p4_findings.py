@@ -53,3 +53,11 @@ def test_drop_bare_scores():
     assert "0.75를" in out and st["못 뺌"] == 1  # 조사가 홀로 남는 꼴은 둔다
     assert "OAEI 2022" in out and "+3.5" in out and "+9.9" in out  # 연도 · 서론 · 📎 그대로
     assert st["뺌"] == 1
+
+
+def test_drop_bare_scores_false_positives():
+    a = ("<b>본론</b>\n1. <b>A</b>: Llama 3.1·Qwen 2.5 등 다양한 모델을 비교합니다. "
+         "최대 72.7%의 패스 레이트를 달성했습니다. 구성을 찾습니다. 평균 +3.8%의 성능 향상을 보여줍니다. [2501.00001]\n")
+    out, st = drop_bare_scores(a)
+    assert "Llama 3.1" in out and "Qwen 2.5" in out and "72.7%" in out
+    assert "+3.8%" not in out and st["뺌"] == 1

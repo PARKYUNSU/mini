@@ -17,14 +17,14 @@ _METRIC = re.compile(
     r"BLEU|ROUGE|METEOR|BERTScore|nDCG|NDCG|MRR|\bMAP\b|mAP|AUC|ROC|Hits?@|Recall@|P@|pass@|Top-?\d|"
     r"승률|win\s*rate|오류율|error\s*rate|perplexity|당혹도|latency|지연|비용|cost|처리량|throughput|속도|메모리|토큰|"
     r"faithfulness|충실도|일치율|agreement|kappa|카파|상관|correlation|Spearman|Pearson|성공률|success\s*rate|정답률|"
-    r"커버리지|coverage|환각\s*(?:률|비율)|점수|score|MAE|RMSE|손실|loss|EER|WER|CER|IoU|유창성|fluency",
+    r"커버리지|coverage|패스\s?레이트|패스율|통과율|레이트|\brate\b|환각\s*(?:률|비율)|점수|score|MAE|RMSE|손실|loss|EER|WER|CER|IoU|유창성|fluency",
     re.I,
 )
 _CITE = re.compile(r"\[[^\]\n]{1,40}\]")
 # 성능 숫자: 부호 붙은 수 · % · %p · 포인트 · 소수. 앞이 글자 · 숫자 · '-' · '.' 이면 모델 · 버전 이름(GPT-3.5, Qwen3)
-_NUM = r"(?<![A-Za-z0-9_.\-‑])[+＋−]?\d+(?:\.\d+)?"
+_NUM = r"(?<![A-Za-z0-9_.\-‑])(?<![A-Za-z] )[+＋−]?\d+(?:\.\d+)?"
 _SCORE = re.compile(
-    rf"(?:(?:평균|약|최대|최소|각각)\s*)?\(?(?:{_NUM}\s*(?:%p|%|퍼센트|포인트|pp)|[+＋−]\d+(?:\.\d+)?|(?<![A-Za-z0-9_.\-‑])\d+\.\d+)(?![A-Za-z0-9_.%])\)?"
+    rf"(?:(?:평균|약|최대|최소|각각)\s*)?\(?(?:{_NUM}\s*(?:%p|%|퍼센트|포인트|pp)|[+＋−]\d+(?:\.\d+)?|(?<![A-Za-z0-9_.\-‑])(?<![A-Za-z] )\d+\.\d+)(?![A-Za-z0-9_.%])\)?"
     r"(?:\s*(?:의|만큼|가량|정도))?\s*"
 )
 _COUNT_AFTER = re.compile(r"^\s*(?:개|편|회|번|명|종|건|가지|년|월|일|배|차|단계|층|B\b|M\b|K\b|억|만|천|쪽|장|차원|문항|쌍|시간|초|분|GB|MB)")
