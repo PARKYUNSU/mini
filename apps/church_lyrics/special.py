@@ -127,3 +127,72 @@ def alert_new() -> list[str]:
     SEEN.parent.mkdir(parents=True, exist_ok=True)
     SEEN.write_text("\n".join(sorted(seen | {p["id"] for p in pages if _txt(p, "곡 제목")})) + "\n")
     return [p["id"] for p in new] if not first_run else []
+
+
+# ── 허브: '🎤 특송' 제목 + 이번 달(마지막 주일 다음 주엔 다음 달까지) 신청 목록 ─────────────
+HUB_HEAD = "🎤 특송"
+
+
+def form_url() -> str:
+    """'특송 신청' DB 의 폼 보기 주소(없으면 DB 주소)."""
+    db = _db()
+    for v in notion.call("GET", f"/views?database_id={db}", version=roster.MD_VERSION)["results"]:
+        full = notion.call("GET", f"/views/{v['id']}", version=roster.MD_VERSION)
+        if full.get("type") == "form":
+            return full["url"]
+    return notion.call("GET", f"/databases/{db}").get("url", "")
+
+
+def month_rows(year: int, month: int) -> list[dict]:
+    first = date(year, month, 1)
+    last = date(year + month // 12, month % 12 + 1, 1)
+    return notion.query(_db(), {"filter": {"and": [
+        {"property": "날짜", "date": {"on_or_after": first.isoformat()}},
+        {"property": "날짜", "date": {"before": last.isoformat()}}]},
+        "sorts": [{"property": "날짜", "direction": "ascending"}]})
+
+
+def _hub_line(p) -> str:
+    d = _txt(p, "날짜")
+    when = f"{int(d[5:7])}/{int(d[8:10])}" if d else "날짜 없음"
+    bits = [f"{when} · {_txt(p, '곡 제목')}" + (f" — {_txt(p, '팀')}" if _txt(p, "팀") else "")]
+    bits += [x for x in (_txt(p, "마이크 수") and f"마이크 {_txt(p, '마이크 수')}", _txt(p, "반주")) if x]
+    ok = (p["properties"].get("방송팀 확인") or {}).get("checkbox")
+    return " · ".join(bits) + (" ✅" if ok else " ⬜")
+
+
+def _hub_block(months, url) -> dict:
+    title = f"{MARK}" + " · ".join(f"{m}월" for _, m in months) + " 특송 · "
+    rich = notion.text(title) + [{"type": "text", "text": {"content": "특송 신청하기", "link": {"url": url}}}]
+    kids = []
+    for y, m in months:
+        ps = [p for p in month_rows(y, m) if _txt(p, "곡 제목")]
+        items = [_hub_line(p) for p in ps] or [f"{m}월 신청 없음"]
+        kids += [{"type": "bulleted_list_item", "bulleted_list_item": {"rich_text": notion.text(x)}} for x in items]
+    return {"type": "callout", "callout": {"rich_text": rich, "icon": {"emoji": "🎤"},
+                                           "color": "yellow_background", "children": kids}}
+
+
+def show_hub(hub_id, today: date) -> bool:
+    """허브 사역 일정 표 아래에 '🎤 특송' 제목과 신청 목록. 바뀌었을 때만 목록 상자를 다시 만듭니다."""
+    months = [(today.year, today.month)]
+    nxt = roster.target_month(today)
+    if nxt and nxt not in months:
+        months.append(nxt)
+    want = _hub_block(months, form_url())
+    blocks = notion.children(hub_id)
+    head = next((i for i, b in enumerate(blocks) if b["type"].startswith("heading_") and notion.block_text(b).strip() == HUB_HEAD), None)
+    if head is None:  # 처음 한 번: 마지막 [자동 일정] 표 뒤(없으면 맨 위 제목 뒤)
+        sched = [i for i, b in enumerate(blocks) if b["type"] == "callout" and notion.block_text(b).startswith(roster.MARK)]
+        after = blocks[sched[-1]]["id"] if sched else (blocks[0]["id"] if blocks else None)
+        notion.append(hub_id, [{"type": "heading_2", "heading_2": {"rich_text": notion.text(HUB_HEAD)}}], after=after)
+        blocks = notion.children(hub_id)
+        head = next(i for i, b in enumerate(blocks) if b["type"].startswith("heading_") and notion.block_text(b).strip() == HUB_HEAD)
+    box = blocks[head + 1] if head + 1 < len(blocks) else None
+    if box and box["type"] == "callout" and notion.block_text(box).startswith(MARK):
+        if notion.block_text(box) == _local(want["callout"]["rich_text"]) and \
+                _sig(notion.children(box["id"])) == [_local(rich_of_new(k)) for k in want["callout"]["children"]]:
+            return False
+        notion.call("PATCH", f"/blocks/{box['id']}", {"archived": True})
+    notion.append(hub_id, [want], after=blocks[head]["id"])
+    return True

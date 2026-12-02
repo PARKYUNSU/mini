@@ -36,3 +36,8 @@ def test_block_text_matches_local_compare():
     blk = special._block(__import__("datetime").date(2026, 12, 13), [_page(title="곡", team="팀")])
     assert special._local(blk["callout"]["rich_text"]) == "[자동 특송] 12/13 특송 1건"
     assert special._local(blk["callout"]["children"][0]["paragraph"]["rich_text"]) == "🎤 곡 — 팀"
+
+
+def test_hub_line_short():
+    p = _page(title="우린 주를 만나고", team="카라르", mic=12, acc="MR")
+    assert special._hub_line(p) == "12/13 · 우린 주를 만나고 — 카라르 · 마이크 12 · MR ⬜"
