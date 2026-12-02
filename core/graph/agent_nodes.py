@@ -90,7 +90,7 @@ from core.llm.agent_llm import (
 from core.collapse_llm_repetition import sanitize_llm_news_like_blob
 from core.llm.conclusion_rewrite import brief_findings, mark_combo_claims, rewrite_conclusion
 from core.llm.item_rewrite import rewrite_items
-from core.llm.metric_check import drop_bare_scores, metric_check_active
+from core.llm.metric_check import drop_bare_scores, metric_check_active, metric_check_mode
 from core.llm.slot_fill import (
     dedupe_repeated_heads,
     concl_body_check_active,
@@ -1907,9 +1907,11 @@ def direct_answer_node(state: AgentState, *, config: RunnableConfig) -> dict:
                 answer, _tf = fix_terms(answer, rag_context)
                 answer, _it = fix_item_titles(answer, rag_context)
                 rag_trace.mark(chat_id, "term_fix", terms=_tf, titles=_it)
-            if metric_check_active():  # 지표명 없는 성능 숫자 빼기 (P4 12-02 D)
-                answer, _mc = drop_bare_scores(answer)
-                rag_trace.mark(chat_id, "metric_check", **_mc)
+            if metric_check_active():  # 지표명 없는 성능 숫자 빼기 (P4 12-02 D) · log = 기록만
+                _mfix, _mc = drop_bare_scores(answer)
+                if metric_check_mode() == "1":
+                    answer = _mfix
+                rag_trace.mark(chat_id, "metric_check", mode=metric_check_mode(), **_mc)
             if os.getenv("RAG_COMBO_NOTE", "0").strip() == "1":  # 결론의 결합 · 병행 효과 주장 표시 (concl_check_1125 §6, 5차 피드백 U2)
                 answer, _cb = mark_combo_claims(answer)
                 if _cb:

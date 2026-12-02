@@ -35,8 +35,13 @@ def test_rewrite_prompt(monkeypatch):
     monkeypatch.setenv("RAG_ITEM_REWRITE_FRESH", "0")
     assert "옛 항목" in rewrite_prompt("q", "b", "옛 항목")
     monkeypatch.setenv("RAG_ITEM_REWRITE_FRESH", "1")
-    p = rewrite_prompt("q", "b", "옛 항목")
+    q = "지속가능경영보고서 같은 공시 문서를 NLP로 분석한 연구 있어?"
+    p = rewrite_prompt(q, "b", "옛 항목")
     assert "옛 항목" not in p and "(아직 없음)" in p and "질문이 묻는 요소" in p
+    assert "지속가능경영보고서" not in p  # 질문 원문을 주지 않는다 (12-02 W08)
+    from core.llm.item_rewrite import ask_elements
+    assert ask_elements("임베딩 유사도랑 LLM 판정 중 뭐가 나아?") == "(질문이 묻는 요소: 비교 결과)"
+    assert "지표" in ask_elements("GraphRAG 답변 품질은 어떤 벤치마크나 지표로 평가해?")
 
 
 def test_drop_bare_scores():
@@ -68,3 +73,14 @@ def test_clean_chunk_unnumbered_refs():
            "Xie, Yu Meng, and Jiawei Han. 2020. Corel: Seed-guided taxonomy. In _Proceedings of the 26th ACM SIGKDD_ , pages 1928–1938.\n"
            "- Sneha Kola, Pankaj Kumar Sharma, and Mayur Datar. SAJA: judge alignment. In _Proceedings of the 64th Annual Meeting_")
     assert clean_chunk(txt) == "Body sentence about taxonomy expansion results."
+
+
+def test_metric_log_mode(monkeypatch):
+    from core.llm.metric_check import metric_check_mode
+    monkeypatch.setenv("RAG_METRIC_NAME_CHECK", "log")
+    assert metric_check_mode() == "log"
+    monkeypatch.setenv("RAG_METRIC_NAME_CHECK", "0")
+    assert metric_check_mode() == ""
+    a = "<b>본론</b>\n1. <b>R</b>: GraphRAG가 평균 +27.23의 성능 향상을 보였다. [2604.09666v1]\n"
+    _, st = drop_bare_scores(a)
+    assert st["숫자"] and st["숫자"][0]["지움"] and "27.23" in st["숫자"][0]["숫자"]

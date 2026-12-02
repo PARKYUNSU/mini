@@ -40,17 +40,37 @@ PROMPT = """[질문]
 
 # RAG_ITEM_REWRITE_FRESH=1 (P4 12-02): [지금 항목] 을 주면 v13 이 그대로 베껴 '짧아짐'으로 탈락했다(D02 · D01).
 # 지금 항목 대신 "(아직 없음)" 을 주고, 질문이 묻는 요소를 먼저 쓰게 한다. 길이 · 숫자 검사는 그대로.
-_ASK_FIRST = "- 질문이 묻는 요소(비교 결과 · 지표 · 한계 · 조건)가 문서에 있으면 그것을 먼저 쓴다.\n"
+_ASK_FIRST = (
+    "- 질문이 묻는 요소(비교 결과 · 지표 · 한계 · 조건)는 문서에 있을 때만 먼저 쓴다.\n"
+    "- 첫 문장은 초록에 적힌 연구 내용(무엇을 어떤 데이터에 적용해 무엇을 하는지)을 그대로 옮긴다.\n"
+    "- 연구 대상 · 데이터 · 목적은 문서 표현을 그대로 옮긴다. 질문 문장의 낱말(문서 종류 · 분야 이름)을 가져와 바꿔 쓰지 마라.\n"
+)  # 12-02 사용자 지적: W08 ClimateQA '재무 보고서 기후 섹션 식별' → '지속가능경영보고서 분석'으로 바뀜
 
 
 def item_rewrite_fresh_active() -> bool:
     return os.getenv("RAG_ITEM_REWRITE_FRESH", "0").strip() == "1"
 
 
+# 질문 원문을 주면 v13 이 질문 표현("지속가능경영보고서 같은 공시 문서")을 논문 목적처럼 옮겨 썼다(12-02 W08 ClimateQA).
+# 플래그가 켜지면 질문 원문 대신 질문이 묻는 요소 낱말만 준다.
+_ELEMS = (
+    ("비교 결과", re.compile(r"비교|대비|vs\.?|중\s*(?:뭐|어느|무엇)|나아|나은|낫|차이")),
+    ("지표", re.compile(r"지표|평가|정확도|측정|성능|벤치마크|점수")),
+    ("한계", re.compile(r"한계|문제점|단점|약점|실패")),
+    ("조건", re.compile(r"때\b|경우|조건|환경|상황|에서\s")),
+    ("방법", re.compile(r"방법|어떻게|기법|방식|접근")),
+)
+
+
+def ask_elements(question: str) -> str:
+    got = [name for name, rx in _ELEMS if rx.search(question or "")]
+    return f"(질문이 묻는 요소: {' · '.join(got)})" if got else "(질문이 묻는 요소: 연구 내용)"
+
+
 def rewrite_prompt(question: str, block: str, item: str) -> str:
-    """항목 다시 쓰기 · 칸 채우기 공용 프롬프트. 플래그가 켜지면 지금 항목을 숨기고 질문 요소 규칙을 더한다."""
+    """항목 다시 쓰기 · 칸 채우기 공용 프롬프트. 플래그가 켜지면 지금 항목을 숨기고, 질문 원문 대신 요소 낱말만 준다."""
     if item_rewrite_fresh_active():
-        return PROMPT.format(question=question, block=block, item="(아직 없음)", term_rule=_ASK_FIRST + term_rule())
+        return PROMPT.format(question=ask_elements(question), block=block, item="(아직 없음)", term_rule=_ASK_FIRST + term_rule())
     return PROMPT.format(question=question, block=block, item=item, term_rule=term_rule())
 
 

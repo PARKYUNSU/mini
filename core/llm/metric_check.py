@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 import re
 
-__all__ = ["metric_check_active", "drop_bare_scores"]
+__all__ = ["metric_check_active", "metric_check_mode", "drop_bare_scores"]
 
 _METRIC = re.compile(
     r"F[-‑ ]?1|F[-‑ ]?(?:measure|score)|\bEM\b|exact\s*match|정확\s*일치|accuracy|정확도|precision|정밀도|recall|재현율|"
@@ -32,12 +32,18 @@ _PARTICLE_AFTER = re.compile(r"^(?:을|를|이|가|은|는|에|로|으로|와|�
 _SENT = re.compile(r"(?<=[.!?])\s+(?=\S)")
 
 
+def metric_check_mode() -> str:
+    """'1' = 지운다 · 'log' = 지우지 않고 지웠을 숫자만 기록(12-02 사용자 결정, held-out 사람 판정용) · 그 밖 = 끔."""
+    v = os.getenv("RAG_METRIC_NAME_CHECK", "0").strip().lower()
+    return v if v in ("1", "log") else ""
+
+
 def metric_check_active() -> bool:
-    return os.getenv("RAG_METRIC_NAME_CHECK", "0").strip() == "1"
+    return bool(metric_check_mode())
 
 
-def _fix_sentence(sent: str, prev: str) -> tuple[str, int, int]:
-    """``(문장, 뺀 수, 못 뺀 수)``."""
+def _fix_sentence(sent: str, prev: str, found: list | None = None) -> tuple[str, int, int]:
+    """``(문장, 뺀 수, 못 뺀 수)``. ``found`` 에 지운(또는 못 지운) 숫자와 문장을 적는다."""
     plain = _CITE.sub(" ", sent)
     if _METRIC.search(plain) or _METRIC.search(_CITE.sub(" ", prev)):
         return sent, 0, 0
@@ -52,7 +58,11 @@ def _fix_sentence(sent: str, prev: str) -> tuple[str, int, int]:
         core = m.group(0).rstrip()
         if not re.search(r"(?:의|만큼|가량|정도)$", core) and _PARTICLE_AFTER.match(rest):
             kept += 1
+            if found is not None:
+                found.append({"숫자": core, "지움": False, "문장": re.sub(r"<[^>]+>", "", sent)[:200]})
             continue
+        if found is not None:
+            found.append({"숫자": core, "지움": True, "문장": re.sub(r"<[^>]+>", "", sent)[:200]})
         out.append(sent[last:m.start()])
         last = m.end()
         dropped += 1
@@ -64,9 +74,10 @@ def _fix_sentence(sent: str, prev: str) -> tuple[str, int, int]:
     return fixed, dropped, kept
 
 
-def drop_bare_scores(answer: str) -> tuple[str, dict[str, int]]:
-    """본론 · 결론의 지표명 없는 성능 숫자를 지운다. 서론과 📎 외부 목록은 그대로. ``(답, {"뺌": n, "못 뺌": m})``."""
-    stats = {"뺌": 0, "못 뺌": 0}
+def drop_bare_scores(answer: str) -> tuple[str, dict]:
+    """본론 · 결론의 지표명 없는 성능 숫자를 지운다. 서론과 📎 외부 목록은 그대로.
+    ``(답, {"뺌": n, "못 뺌": m, "숫자": [{숫자, 지움, 문장}]})`` — 기록 모드는 이 답을 버리고 "숫자" 만 남긴다."""
+    stats: dict = {"뺌": 0, "못 뺌": 0, "숫자": []}
     m = re.search(r"<b>본론</b>|^###\s*본론\s*$", answer or "", re.M)
     if not m:
         return answer, stats
@@ -82,7 +93,7 @@ def drop_bare_scores(answer: str) -> tuple[str, dict[str, int]]:
             continue
         sents = _SENT.split(ln)
         for j, s in enumerate(sents):
-            sents[j], d, kp = _fix_sentence(s, prev)
+            sents[j], d, kp = _fix_sentence(s, prev, stats["숫자"])
             stats["뺌"] += d
             stats["못 뺌"] += kp
             prev = s
