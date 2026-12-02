@@ -197,21 +197,21 @@ MARK = "[자동 일정] "
 def grid(year: int, month: int) -> list[list[str]]:
     """단톡방 표 꼴: 머리줄 + 주일마다 한 줄. 이름은 성을 뺍니다, 빈 칸은 ''."""
     have = rows(year, month)
-    out = [["Schedule", *(f"{HEAD_MARKS[r]} {r}" for r in ROLES)]]
+    out = [["Schedule", *ROLES]]
     for d in sorted(have):
         out.append([f"{d.month:02d}/{d.day:02d}", *[(n or "")[-2:] for n in (_select(have[d], p) for p in ROLES.values())]])
     return out
 
 
-# 머리줄은 파트마다 다른 색 네모(팀원이 자기 열을 색으로 찾게), '-' 칸은 회색 글자로 흐리게.
-# 노션 API 는 표 칸·열 배경색을 받지 않고(12-02 확인), 글자 배경색은 다크 모드에서 안 보여 네모를 씁니다
-HEAD_MARKS = {"DP": "🟦", "CP": "🟩", "AD": "🟧", "TD": "🟪"}
+# 파트마다 열 글자색, '-' 칸은 회색. 노션 화면의 '열 배경색'은 API 로 읽지도 쓰지도 못하고(12-02 확인)
+# 글자 배경색은 글자 뒤 작은 상자로만 보여 글자색을 씁니다. 열 배경은 사람이 화면에서 칠하면 남습니다
+COL_COLORS = ["default", "blue", "green", "orange", "purple"]
 
 
 def _ann(i, j, text):
     if i == 0:
-        return {"bold": True}
-    return {"color": "gray"} if text == "-" else {}
+        return {"bold": True, "color": COL_COLORS[j]}
+    return {"color": "gray" if text == "-" else COL_COLORS[j]}
 
 
 def _cell(text, ann):

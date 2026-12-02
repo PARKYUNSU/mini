@@ -60,16 +60,17 @@ def test_grid_short_names_dash_and_blank(monkeypatch):
 
     page = {"properties": {"DP 카메라": sel("안다은"), "CP 자막": sel(None), "AD 음향": sel("주환"), "TD 서브": sel("-")}}
     monkeypatch.setattr(roster, "rows", lambda y, m: {date(2026, 12, 6): page})
-    assert roster.grid(2026, 12) == [["Schedule", "🟦 DP", "🟩 CP", "🟧 AD", "🟪 TD"], ["12/06", "다은", "", "주환", "-"]]
+    assert roster.grid(2026, 12) == [["Schedule", "DP", "CP", "AD", "TD"], ["12/06", "다은", "", "주환", "-"]]
 
 
-def test_row_bold_head_and_grays_dash():
+def test_row_colors_each_column_and_grays_dash():
     from apps.church_lyrics.roster import _row, _same
 
-    head = _row(0, ["Schedule", "🟦 DP"])["table_row"]["cells"]
-    assert head[1][0]["annotations"] == {"bold": True}
+    head = _row(0, ["Schedule", "DP"])["table_row"]["cells"]
+    assert head[1][0]["annotations"] == {"bold": True, "color": "blue"}
     body = _row(1, ["12/06", "다은", "", "주환", "-"])["table_row"]["cells"]
     assert body[2] == [] and body[4][0]["annotations"] == {"color": "gray"}
+    assert body[1][0]["annotations"] == {"color": "blue"} and body[3][0]["annotations"] == {"color": "orange"}
     got = [[{"plain_text": c[0]["text"]["content"], "annotations": c[0]["annotations"]}] if c else [] for c in body]
     assert _same(got, 1, ["12/06", "다은", "", "주환", "-"])  # 노션이 돌려주는 꼴
     plain_dash = [[{"plain_text": "-", "annotations": {"color": "default"}}]]
