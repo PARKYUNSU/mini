@@ -82,3 +82,25 @@ def test_table_md_colors_columns():
     md = table_md([["Schedule", "DP", "CP", "AD", "TD"], ["12/06", "다은", "", "주환", "-"]])
     assert '<colgroup><col /><col color="blue_bg" /><col color="green_bg" />' in md
     assert "<td><b>DP</b></td>" in md and '<td><span color="gray">-</span></td>' in md and "<td></td>" in md
+
+
+def test_roster_sync_redraws_only_when_db_changed(monkeypatch, tmp_path):
+    from datetime import datetime, timezone
+
+    from apps.church_lyrics import jobs
+
+    monkeypatch.setenv("NOTION_ROSTER_DB_ID", "db")
+    monkeypatch.setattr(jobs, "ROSTER_STAMP", tmp_path / "stamp.txt")
+    edited = ["2026-12-02T14:00:00.000Z"]
+    monkeypatch.setattr(jobs.notion, "query", lambda *a, **k: [{"last_edited_time": edited[0]}])
+    drawn = []
+    monkeypatch.setattr(jobs, "show_roster", lambda pages=None: drawn.append(1) or 0)
+    later = datetime(2026, 12, 2, 14, 10, tzinfo=timezone.utc)
+    jobs.roster_sync_job(later)
+    jobs.roster_sync_job(later)  # 안 바뀜 → 다시 안 그림
+    assert len(drawn) == 1
+    jobs.roster_sync_job(datetime(2026, 12, 2, 14, 2, tzinfo=timezone.utc))  # 같은 분에 또 고쳤을 수 있음
+    assert len(drawn) == 2
+    edited[0] = "2026-12-02T14:05:00.000Z"
+    jobs.roster_sync_job(later)
+    assert len(drawn) == 3

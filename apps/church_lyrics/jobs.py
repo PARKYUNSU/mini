@@ -319,19 +319,47 @@ def harvest_job() -> int:
     pages = recent_pages()
     print("저장:", sum(harvest(p["id"], index) for p in pages), "곡")
     if os.getenv("NOTION_ROSTER_DB_ID"):  # 사역 일정 → 허브 표 · 주일 페이지 표와 담당 칸
-        try:
-            url = roster.db_url()
-            hub = notion.call("GET", f"/databases/{_env('NOTION_SUNDAY_DB_ID')}")["parent"]["page_id"]
-            roster.show_hub(hub, datetime.now(KST).date(), url)
-            for page in pages[:2]:
-                day = datetime.fromisoformat(sunday_of(page)).date()
-                roster.show_sunday(page["id"], day, url)
-                if roster.sync_week(page, day):
-                    print("담당 반영:", day)
-        except notion.NotionError as e:  # 일정 표가 실패해도 가사 저장은 끝난 상태로
-            print("사역 일정 표 실패:", str(e)[:200])
-            return 1
+        return show_roster(pages)
     return 0
+
+
+def show_roster(pages=None) -> int:
+    try:
+        url = roster.db_url()
+        hub = notion.call("GET", f"/databases/{_env('NOTION_SUNDAY_DB_ID')}")["parent"]["page_id"]
+        roster.show_hub(hub, datetime.now(KST).date(), url)
+        for page in (pages or recent_pages())[:2]:
+            day = datetime.fromisoformat(sunday_of(page)).date()
+            roster.show_sunday(page["id"], day, url)
+            if roster.sync_week(page, day):
+                print("담당 반영:", day)
+    except notion.NotionError as e:  # 일정 표가 실패해도 가사 저장은 끝난 상태로
+        print("사역 일정 표 실패:", str(e)[:200])
+        return 1
+    return 0
+
+
+ROSTER_STAMP = PROJECT_ROOT / ".cron" / "church_roster_stamp.txt"
+
+
+def roster_sync_job(now=None) -> int:
+    """2분마다: 사역 일정 DB 가 바뀌었을 때만 표를 다시 그립니다. 안 바뀌면 아무것도 찍지 않습니다."""
+    if not os.getenv("NOTION_ROSTER_DB_ID"):
+        return 0
+    top = notion.query(roster._db(), {"sorts": [{"timestamp": "last_edited_time", "direction": "descending"}]}, limit=1)
+    stamp = top[0]["last_edited_time"] if top else ""
+    old = ROSTER_STAMP.read_text().strip() if ROSTER_STAMP.is_file() else ""
+    now = now or datetime.now(timezone.utc)
+    # 노션 수정 시각은 분 단위라 같은 분에 또 고치면 시각이 그대로 → 최근 3분 안 수정이면 늘 다시 그림
+    fresh = bool(stamp) and now - datetime.fromisoformat(stamp.replace("Z", "+00:00")) < timedelta(minutes=3)
+    if stamp == old and not fresh:
+        return 0
+    print("사역 일정 바뀜:", stamp)
+    rc = show_roster()
+    if rc == 0:
+        ROSTER_STAMP.parent.mkdir(parents=True, exist_ok=True)
+        ROSTER_STAMP.write_text(stamp + "\n")
+    return rc
 
 
 def roster_job(cmd, month=None, dry_run=False) -> int:
@@ -368,6 +396,7 @@ def main(argv=None) -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("rename")
     sub.add_parser("harvest")
+    sub.add_parser("roster-sync", help="사역 일정 DB 가 바뀌었으면 표를 다시 그림(2분마다)")
     sub.add_parser("pp-sync", help="교회 ProPresenter 찬양 라이브러리 사본 받기(GET 만)")
     for name in ("roster-open", "roster-make"):
         r = sub.add_parser(name)
@@ -384,6 +413,8 @@ def main(argv=None) -> int:
     if args.cmd == "pp-sync":
         print("ProPresenter 사본:", propresenter.sync(), "곡")
         return 0
+    if args.cmd == "roster-sync":
+        return roster_sync_job()
     if args.cmd.startswith("roster-"):
         return roster_job(args.cmd, args.month, args.dry_run)
     return lyrics_job(args.date, args.dry_run)
