@@ -129,16 +129,7 @@ def alert_new() -> list[str]:
     return [p["id"] for p in new] if not first_run else []
 
 
-GUIDE = [  # 허브 목록 상자 안 '신청 방법' 토글. 특송팀이 카톡으로 묻지 않고 바로 내게
-    "특송 날짜가 정해지면 '특송 신청하기'를 눌러 아래처럼 적어 주세요. 단톡이나 개인톡으로 따로 보내지 않아도 됩니다.",
-    "곡 제목: 내 몸은 구주의 성전이니 · 날짜: 12/6 · 팀: 제자반 · 담당자: 이름",
-    "키: Eb → F (D 다음 key up)",
-    "송폼: intro(4) - A - B - C - inter(4) - A - B - C×2 - D - key up(F) - D - C - 엔딩",
-    "인원 · 마이크 수: 예) 6명 · 마이크 6개(스탠드 1)",
-    "반주: MR(파일 첨부) 또는 찬양팀 밴드 · 연습 시간: 예) 13:00~13:20",
-    "유튜브 송출: 송출함 / 송출 안 함 · 카메라 요청: 예) 풀샷, 마지막 C 부분 목사님 원샷",
-    "가사 · 악보 · MR: 파일로 올리거나 링크(5MB 넘으면 구글 드라이브 링크). MR 이 아직이면 '기타 요청'에 '편집 중'이라고 적고 나중에 고쳐도 돼요.",
-]
+EXAMPLE_TITLE = "특송 신청 작성 예시"  # 허브 아래 예시 그림 페이지(12-03 만듦). 제목으로 찾습니다
 
 
 # ── 허브: '🎤 특송' 제목 + 이번 달(마지막 주일 다음 주엔 다음 달까지) 신청 목록 ─────────────
@@ -173,16 +164,16 @@ def _hub_line(p) -> str:
     return " · ".join(bits) + (" ✅" if ok else " ⬜")
 
 
-def _hub_block(months, url) -> dict:
+def _hub_block(months, url, example_url="") -> dict:
     title = f"{MARK}" + " · ".join(f"{m}월" for _, m in months) + " 특송 · "
     rich = notion.text(title) + [{"type": "text", "text": {"content": "특송 신청하기", "link": {"url": url}}}]
+    if example_url:
+        rich += notion.text(" · ") + [{"type": "text", "text": {"content": "작성 예시", "link": {"url": example_url}}}]
     kids = []
     for y, m in months:
         ps = [p for p in month_rows(y, m) if _txt(p, "곡 제목")]
         items = [_hub_line(p) for p in ps] or [f"{m}월 신청 없음"]
         kids += [{"type": "bulleted_list_item", "bulleted_list_item": {"rich_text": notion.text(x)}} for x in items]
-    kids.append({"type": "toggle", "toggle": {"rich_text": notion.text("📝 신청 방법 · 예시"), "children": [
-        {"type": "paragraph", "paragraph": {"rich_text": notion.text(x)}} for x in GUIDE]}})
     return {"type": "callout", "callout": {"rich_text": rich, "icon": {"emoji": "🎤"},
                                            "color": "yellow_background", "children": kids}}
 
@@ -193,8 +184,9 @@ def show_hub(hub_id, today: date) -> bool:
     nxt = roster.target_month(today)
     if nxt and nxt not in months:
         months.append(nxt)
-    want = _hub_block(months, form_url())
     blocks = notion.children(hub_id)
+    ex = next((b["id"] for b in blocks if b["type"] == "child_page" and b["child_page"]["title"] == EXAMPLE_TITLE), "")
+    want = _hub_block(months, form_url(), ex and f"https://www.notion.so/{ex.replace('-', '')}")
     head = next((i for i, b in enumerate(blocks) if b["type"].startswith("heading_") and notion.block_text(b).strip() == HUB_HEAD), None)
     if head is None:  # 처음 한 번: 마지막 [자동 일정] 표 뒤(없으면 맨 위 제목 뒤)
         sched = [i for i, b in enumerate(blocks) if b["type"] == "callout" and notion.block_text(b).startswith(roster.MARK)]
