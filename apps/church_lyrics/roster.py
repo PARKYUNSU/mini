@@ -266,6 +266,21 @@ def show(parent_id, year, month, after=None, url="", note=""):
     return box["id"], changed
 
 
+ROLE_COLORS = dict(zip(ROLES.values(), ("blue", "green", "orange", "purple")))  # 표 열 색과 같게
+
+
+def paint_options(db_id) -> None:
+    """DB 담당 칸(select)의 이름표를 파트 색으로 맞춥니다. 새로 생긴 이름도 다음 실행에 칠해집니다."""
+    props = notion.call("GET", f"/databases/{db_id}")["properties"]
+    body = {}
+    for name, color in ROLE_COLORS.items():
+        opts = (props.get(name) or {}).get("select", {}).get("options", [])
+        if any(o["color"] != color for o in opts):
+            body[name] = {"select": {"options": [{"id": o["id"], "name": o["name"], "color": color} for o in opts]}}
+    if body:
+        notion.call("PATCH", f"/databases/{db_id}", {"properties": body})
+
+
 def table_md(want) -> str:
     """열 배경색을 넣은 노션 마크다운 표."""
     cols = "".join(f'<col color="{c}" />' if c else "<col />" for c in COL_COLORS[:len(want[0])])

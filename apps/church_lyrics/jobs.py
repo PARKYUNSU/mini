@@ -328,6 +328,8 @@ def show_roster(pages=None) -> int:
         url = roster.db_url()
         hub = notion.call("GET", f"/databases/{_env('NOTION_SUNDAY_DB_ID')}")["parent"]["page_id"]
         roster.show_hub(hub, datetime.now(KST).date(), url)
+        for db in (roster._db(), _env("NOTION_SUNDAY_DB_ID")):
+            roster.paint_options(db)
         for page in (pages or recent_pages())[:2]:
             day = datetime.fromisoformat(sunday_of(page)).date()
             roster.show_sunday(page["id"], day, url)
