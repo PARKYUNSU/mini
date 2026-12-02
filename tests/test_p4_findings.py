@@ -61,3 +61,10 @@ def test_drop_bare_scores_false_positives():
     out, st = drop_bare_scores(a)
     assert "Llama 3.1" in out and "Qwen 2.5" in out and "72.7%" in out
     assert "+3.8%" not in out and st["뺌"] == 1
+
+
+def test_clean_chunk_unnumbered_refs():
+    txt = ("Body sentence about taxonomy expansion results.\n"
+           "Xie, Yu Meng, and Jiawei Han. 2020. Corel: Seed-guided taxonomy. In _Proceedings of the 26th ACM SIGKDD_ , pages 1928–1938.\n"
+           "- Sneha Kola, Pankaj Kumar Sharma, and Mayur Datar. SAJA: judge alignment. In _Proceedings of the 64th Annual Meeting_")
+    assert clean_chunk(txt) == "Body sentence about taxonomy expansion results."

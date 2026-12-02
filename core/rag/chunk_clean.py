@@ -13,7 +13,7 @@ __all__ = ["chunk_clean_active", "clean_chunk"]
 # 참고문헌 항목 한 줄: "- [59] Jiannan Wang, …" · "[12] A. Author. 2020. Title." · "Proceedings of …" · "arXiv preprint arXiv:…"
 _REF_LINE = re.compile(
     r"^\s*(?:[-*]\s*)?\[\d{1,3}\]\s+\S"
-    r"|arXiv preprint|^\s*(?:[-*]\s*)?_?Proceedings of\b"
+    r"|arXiv preprint|^\s*(?:[-*]\s*)?_?Proceedings of\b|\bIn\s+_?Proceedings\b|\(eds?\.\)|_Proceedings of the \d+"
     r"|^\s*(?:[-*]\s*)?[A-Z][\w'’\-]+,\s+(?:[A-Z]\.\s*)+.*\b(?:19|20)\d{2}\b",
 )
 _REF_HEAD = re.compile(r"^\s*#*\s*\**\s*(?:\d+\.?\s*)?(?:References|Bibliography|참고\s*문헌)\s*\**\s*$", re.I)
