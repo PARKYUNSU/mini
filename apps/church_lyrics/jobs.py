@@ -361,7 +361,33 @@ def roster_sync_job(now=None) -> int:
     if rc == 0:
         ROSTER_STAMP.parent.mkdir(parents=True, exist_ok=True)
         ROSTER_STAMP.write_text(stamp + "\n")
+        alert_issues()
     return rc
+
+
+ROSTER_ALERTED = PROJECT_ROOT / ".cron" / "church_roster_alerted.txt"
+
+
+def alert_issues(today=None) -> list[str]:
+    """이번 달 · 다음 달에서 불가인데 배정됐거나 같은 날 두 칸인 곳을 텔레그램으로. 같은 문제는 한 번만 알립니다."""
+    today = today or datetime.now(KST).date()
+    months = {(today.year, today.month)} | ({roster.target_month(today)} if roster.target_month(today) else set())
+    # 다음 달 줄이 이미 있으면(첫 세팅처럼 미리 만든 달) 그 달도 봅니다
+    nxt = (today.replace(day=1) + timedelta(days=32))
+    months.add((nxt.year, nxt.month))
+    found = []
+    for y, m in sorted(months):
+        for (d, r), why in sorted(roster.issues(roster.rows(y, m)).items()):
+            if d >= today:
+                found.append(f"{d.month}/{d.day} {r}: {why}")
+    old = set(ROSTER_ALERTED.read_text().splitlines()) if ROSTER_ALERTED.is_file() else set()
+    new = [f for f in found if f not in old]
+    if new:
+        roster.telegram("⚠️ 사역 일정 확인 필요 (노션 표에 빨간 ⚠️)\n" + "\n".join(new) + "\n" + roster.db_url())
+        print("알림:", new)
+    ROSTER_ALERTED.parent.mkdir(parents=True, exist_ok=True)
+    ROSTER_ALERTED.write_text("\n".join(found) + "\n")  # 고쳐진 문제는 빠져서 다시 생기면 또 알림
+    return new
 
 
 def roster_job(cmd, month=None, dry_run=False) -> int:
@@ -379,14 +405,27 @@ def roster_job(cmd, month=None, dry_run=False) -> int:
             return 0
         made = roster.open_month(year, mon)
         print(f"{year}-{mon:02d}: 주일 {made}줄 만듦")
-        if made and not dry_run:
-            roster.telegram(f"📅 {mon}월 사역 일정: 불가 날짜를 목요일 오전 9시 전까지 체크해 달라고 단톡방에 알려 주세요\n"
+        url = roster.db_url()
+        roster.telegram(f"📅 {mon}월 사역 일정 줄 열림({made}줄 새로). 아래 글을 단톡방에 붙여 넣어 주세요 ↓")
+        roster.telegram(f"📢 {mon}월 사역 불가 날짜를 받습니다!\n목요일 오전 9시 전까지 노션에서 날짜 줄의 '사역 불가 인원' 칸에 "
+                        f"본인 이름을 추가해 주세요. 9시에 자동 배정됩니다 🙏\n{url}")
+        return 0
+    if cmd == "roster-remind":
+        have = roster.rows(year, mon)
+        marked = sum(bool(roster._select(p, roster.UNAVAILABLE)) for p in have.values())
+        print(f"{year}-{mon:02d}: 불가 체크 {marked}/{len(have)}줄")
+        if not dry_run and have:
+            roster.telegram(f"⏰ 내일 오전 9시 {mon}월 사역 자동 배정. 지금까지 불가 체크된 날짜 {marked}/{len(have)}줄.\n"
+                            "필요하면 아래 글을 단톡방에 ↓")
+            roster.telegram(f"⏰ {mon}월 사역 불가 날짜 체크 내일 오전 9시 마감입니다! 아직이면 노션에서 체크해 주세요\n"
                             + roster.db_url())
         return 0
     text, filled = roster.make_month(year, mon, dry_run)
     print(text, f"\n새로 채운 칸: {filled}")
     if filled and not dry_run:
-        roster.telegram(f"📅 {mon}월 사역 배정안 (노션에서 고친 뒤 표 보기를 캡처해 단톡방에)\n\n{text}\n\n" + roster.db_url())
+        roster.telegram(f"📅 {mon}월 사역 배정안 (노션에서 고칠 곳 고치고, 아래 글이나 표 캡처를 단톡방에)\n\n{text}\n\n"
+                        + roster.db_url())
+        roster.telegram(roster.kakao(year, mon))
     return 0
 
 
@@ -400,7 +439,7 @@ def main(argv=None) -> int:
     sub.add_parser("harvest")
     sub.add_parser("roster-sync", help="사역 일정 DB 가 바뀌었으면 표를 다시 그림(2분마다)")
     sub.add_parser("pp-sync", help="교회 ProPresenter 찬양 라이브러리 사본 받기(GET 만)")
-    for name in ("roster-open", "roster-make"):
+    for name in ("roster-open", "roster-remind", "roster-make"):
         r = sub.add_parser(name)
         r.add_argument("--month", help="YYYY-MM (기본: 마지막 주일 다음 주면 다음 달)")
         r.add_argument("--dry-run", action="store_true", help="노션에 쓰지 않고 결과만 출력")

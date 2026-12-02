@@ -9,7 +9,7 @@
 - morning_scraper: 매일 **07:30** (기본) — ``MORNING_SCRAPER_SCHEDULE_AT`` (Phase35와 같은 마스터 스위치)
 - Boardroom(자율 R&D 회의): 기본 **매일(월~일)** 동일 시각 — ``BOARDROOM_SCHEDULE_DAILY=0`` 이면 **월~금만**
   - ``BOARDROOM_SCHEDULE_AT`` / ``BOARDROOM_SCHEDULE_ENABLED`` / ``BOARDROOM_SCHEDULE_SKIP_IF_NO_YES`` (swarm_meeting 자식)
-- 주일 찬양 가사(apps.church_lyrics): 수 08:35 ``rename`` · 토 08:30 ``pp-sync`` · 토 09:00 ``lyrics`` (종료 코드 2=콘티 없음이면 토 11~21시 2시간마다 · 주일 07:00 다시) · 매시 10분 ``harvest`` (사역 일정 담당 → 주일 페이지) · 2분마다 ``roster-sync`` (사역 일정 DB 가 바뀌었을 때만 표 다시 그림).
+- 주일 찬양 가사(apps.church_lyrics): 수 08:35 ``rename`` · 토 08:30 ``pp-sync`` · 토 09:00 ``lyrics`` (종료 코드 2=콘티 없음이면 토 11~21시 2시간마다 · 주일 07:00 다시) · 매시 10분 ``harvest`` (사역 일정 담당 → 주일 페이지) · 2분마다 ``roster-sync`` (사역 일정 DB 가 바뀌었을 때만 표 다시 그림, 불가 · 중복 칸 알림) · 실패는 텔레그램(같은 작업 6시간에 한 번).
   방송팀 사역 일정: 일 15:00 ``roster-open`` · 목 09:00 ``roster-make`` — 둘 다 그 달 마지막 주일 다음 주에만 동작.
   ``NOTION_TOKEN`` 있고 ``CHURCH_LYRICS_SCHEDULE_ENABLED``≠0 일 때. 결과는 ``.cron/job_runs.jsonl`` (event=church_lyrics_run).
 - 주간 점검(docs/experiments/foundation_1031 §6): 일 **04:00** ``scripts/weekly_check.sh`` 백그라운드 → ``foundation_1031/weekly.md`` 에 한 줄.
@@ -611,10 +611,26 @@ def _run_church_lyrics_sync(cmd: str) -> None:
         evt["error"] = error[:200]
     append_job_run(evt)
     print(f"   church_lyrics {cmd}: {status} (exit={rc}, 로그: .cron/church_lyrics_stdout.log)", flush=True)
+    if status == "failed":
+        _church_alert(cmd, f"{cmd} (exit={rc}{', ' + error[:120] if error else ''})")
     if cmd == "lyrics" and rc == 2:
         _church_lyrics_pending_marker().write_text(
             _seoul_now().isoformat(timespec="seconds") + "\n", encoding="utf-8"
         )
+
+
+def _church_alert(key: str, text: str, every_h: float = 6) -> None:
+    """교회 자동화 실패를 텔레그램으로. 같은 key 는 every_h 시간에 한 번만(2분 작업이 계속 실패해도 도배 안 되게)."""
+    mark = _CRON_DIR / f"church_alert_{key}.marker"
+    try:
+        if mark.is_file() and time.time() - mark.stat().st_mtime < every_h * 3600:
+            return
+        from apps.church_lyrics import roster
+
+        roster.telegram(f"🚨 교회 자동화 실패: {text}\n로그: .cron/church_lyrics_stdout.log")
+        mark.write_text(time.strftime("%Y-%m-%d %H:%M:%S") + "\n")
+    except Exception as e:  # 알림 실패가 스케줄러를 멈추면 안 됨
+        print(f"   교회 알림 실패: {type(e).__name__}: {e}", flush=True)
 
 
 def _spawn_church_lyrics(cmd: str) -> None:
@@ -663,6 +679,8 @@ def _roster_sync_quiet() -> None:
     if out or rc != 0:
         with open(_CRON_DIR / "church_lyrics_stdout.log", "a", encoding="utf-8") as logf:
             logf.write(f"\n[{time.strftime('%Y-%m-%d %H:%M:%S')}] roster-sync (exit={rc})\n{out}\n")
+    if rc != 0:
+        _church_alert("roster-sync", f"roster-sync (exit={rc}) {out[-120:]}")
 
 
 def run_church_roster_sync() -> None:
@@ -758,6 +776,7 @@ def main() -> None:
         schedule.every().hour.at(":10").do(run_church_harvest)
         # 사역 일정: 명령이 '마지막 주일 다음 주' 인지 스스로 보고, 아니면 바로 끝남
         schedule.every().sunday.at("15:00").do(_spawn_church_lyrics, "roster-open")
+        schedule.every().wednesday.at("20:00").do(_spawn_church_lyrics, "roster-remind")
         schedule.every().thursday.at("09:00").do(_spawn_church_lyrics, "roster-make")
         schedule.every(2).minutes.do(run_church_roster_sync)
 

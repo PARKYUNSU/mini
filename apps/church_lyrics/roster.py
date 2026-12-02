@@ -169,8 +169,8 @@ def sync_week(sunday_page, day: date) -> bool:
     new = {}
     for prop in ROLES.values():
         want, now = _select(row, prop), _select(sunday_page, prop)
-        if prop in sunday_page["properties"] and want and want != now:
-            new[prop] = {"select": {"name": want}}
+        if prop in sunday_page["properties"] and want != now:
+            new[prop] = {"select": {"name": want} if want else None}
     if new:
         notion.call("PATCH", f"/pages/{sunday_page['id']}", {"properties": new})
     return bool(new)
@@ -194,13 +194,44 @@ def db_url() -> str:
 MARK = "[자동 일정] "
 
 
+WARN = " ⚠️"
+
+
+def issues(have) -> dict:
+    """{(날짜, 역할): 이유}. 불가로 체크했는데 배정됐거나, 같은 날 한 사람이 두 칸."""
+    out = {}
+    for d, page in have.items():
+        names = {r: _select(page, prop) for r, prop in ROLES.items()}
+        off = set(_select(page, UNAVAILABLE) or [])
+        real = [n for n in names.values() if n and n != "-"]
+        for r, n in names.items():
+            if not n or n == "-":
+                continue
+            if n in off:
+                out[(d, r)] = f"{n} 불가 체크됨"
+            elif real.count(n) > 1:
+                out[(d, r)] = f"{n} 같은 날 두 칸"
+    return out
+
+
 def grid(year: int, month: int) -> list[list[str]]:
-    """단톡방 표 꼴: 머리줄 + 주일마다 한 줄. 이름은 성을 뺍니다, 빈 칸은 ''."""
+    """단톡방 표 꼴: 머리줄 + 주일마다 한 줄. 이름은 성을 뺍니다, 빈 칸은 '', 문제 칸은 뒤에 ⚠️."""
     have = rows(year, month)
+    bad = issues(have)
     out = [["Schedule", *ROLES]]
     for d in sorted(have):
-        out.append([f"{d.month:02d}/{d.day:02d}", *[(n or "")[-2:] for n in (_select(have[d], p) for p in ROLES.values())]])
+        out.append([f"{d.month:02d}/{d.day:02d}", *[(n or "")[-2:] + (WARN if (d, r) in bad else "")
+                                                     for r, n in ((r, _select(have[d], p)) for r, p in ROLES.items())]])
     return out
+
+
+def kakao(year: int, month: int, rows_=None) -> str:
+    """단톡방에 그대로 붙여 넣을 글. rows_ 는 grid() 결과(없으면 노션에서 읽음)."""
+    g = rows_ or grid(year, month)
+    lines = [f"📅 {month}월 사역 일정"]
+    for r in g[1:]:
+        lines.append(f"{r[0]}  " + " · ".join(f"{h} {c or '없음'}" for h, c in zip(g[0][1:], r[1:])))
+    return "\n".join(lines)
 
 
 # 파트마다 열 배경색(팀원이 자기 열을 색으로 찾게), '-' 칸은 회색 글자. 열 배경색은 블록 API 에 없어
@@ -212,6 +243,8 @@ MD_VERSION = "2026-12-01"
 def _ann(i, j, text):
     if i == 0:
         return {"bold": True}
+    if text.endswith(WARN):
+        return {"color": "red"}
     return {"color": "gray"} if text == "-" else {}
 
 
@@ -286,7 +319,8 @@ def table_md(want) -> str:
     cols = "".join(f'<col color="{c}" />' if c else "<col />" for c in COL_COLORS[:len(want[0])])
     out = ['<table header-row="true">', f"<colgroup>{cols}</colgroup>"]
     for i, r in enumerate(want):
-        cell = (lambda t: f"<b>{t}</b>") if i == 0 else (lambda t: '<span color="gray">-</span>' if t == "-" else t)
+        cell = (lambda t: f"<b>{t}</b>") if i == 0 else (
+            lambda t: '<span color="gray">-</span>' if t == "-" else f'<span color="red">{t}</span>' if t.endswith(WARN) else t)
         out.append("<tr>" + "".join(f"<td>{cell(t) if t else ''}</td>" for t in r) + "</tr>")
     return "\n".join(out + ["</table>"])
 
@@ -333,5 +367,5 @@ def show_sunday(page_id, day: date, url: str) -> None:
     """주일 페이지: 첫 제목 바로 앞에 그 달 표."""
     blocks = notion.children(page_id)
     first = next((i for i, b in enumerate(blocks) if b["type"].startswith("heading_")), None)
-    after = blocks[first - 1]["id"] if first else None
+    after = blocks[first - 1]["id"] if first else (blocks[0]["id"] if first == 0 else None)  # 첫 블록이 제목이면 그 뒤
     show(page_id, day.year, day.month, after, url)

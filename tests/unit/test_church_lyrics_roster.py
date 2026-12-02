@@ -95,6 +95,7 @@ def test_roster_sync_redraws_only_when_db_changed(monkeypatch, tmp_path):
     monkeypatch.setattr(jobs.notion, "query", lambda *a, **k: [{"last_edited_time": edited[0]}])
     drawn = []
     monkeypatch.setattr(jobs, "show_roster", lambda pages=None: drawn.append(1) or 0)
+    monkeypatch.setattr(jobs, "alert_issues", lambda: [])
     later = datetime(2026, 12, 2, 14, 10, tzinfo=timezone.utc)
     jobs.roster_sync_job(later)
     jobs.roster_sync_job(later)  # 안 바뀜 → 다시 안 그림
@@ -104,3 +105,57 @@ def test_roster_sync_redraws_only_when_db_changed(monkeypatch, tmp_path):
     edited[0] = "2026-12-02T14:05:00.000Z"
     jobs.roster_sync_job(later)
     assert len(drawn) == 3
+
+
+def _sel(name):
+    return {"type": "select", "select": {"name": name} if name else None}
+
+
+def _page(dp, cp, ad, td, off=()):
+    return {"id": "p", "properties": {"DP 카메라": _sel(dp), "CP 자막": _sel(cp), "AD 음향": _sel(ad), "TD 서브": _sel(td),
+                                      "사역 불가 인원": {"type": "multi_select", "multi_select": [{"name": n} for n in off]}}}
+
+
+def test_issues_flags_unavailable_and_double_booking(monkeypatch):
+    from apps.church_lyrics import roster
+
+    d1, d2 = date(2026, 12, 20), date(2026, 12, 27)
+    have = {d1: _page("석지연", "박윤수", "배예성", "-", off=["배예성"]), d2: _page("김다영", "김성철", "양승호", "양승호")}
+    assert roster.issues(have) == {(d1, "AD"): "배예성 불가 체크됨", (d2, "AD"): "양승호 같은 날 두 칸",
+                                   (d2, "TD"): "양승호 같은 날 두 칸"}
+    monkeypatch.setattr(roster, "rows", lambda y, m: have)
+    g = roster.grid(2026, 12)
+    assert g[1] == ["12/20", "지연", "윤수", "예성 ⚠️", "-"]
+    assert roster._ann(1, 3, "예성 ⚠️") == {"color": "red"}
+    assert '<span color="red">예성 ⚠️</span>' in roster.table_md(g)
+    assert roster.kakao(2026, 12, g).splitlines()[1] == "12/20  DP 지연 · CP 윤수 · AD 예성 ⚠️ · TD -"
+
+
+def test_sync_week_clears_emptied_role(monkeypatch):
+    from apps.church_lyrics import roster
+
+    d = date(2026, 12, 13)
+    monkeypatch.setattr(roster, "rows", lambda y, m: {d: _page("이선우", "이채린", None, "양승호")})
+    sent = []
+    monkeypatch.setattr(roster.notion, "call", lambda *a: sent.append(a[2]))
+    assert roster.sync_week(_page("이선우", "이채린", "이주환", "양승호"), d)
+    assert sent == [{"properties": {"AD 음향": {"select": None}}}]
+
+
+def test_alert_issues_only_new_once(monkeypatch, tmp_path):
+    from apps.church_lyrics import jobs, roster
+
+    d = date(2026, 12, 27)
+    have = {d: _page("김다영", "김성철", "양승호", "양승호")}
+    monkeypatch.setattr(jobs, "ROSTER_ALERTED", tmp_path / "a.txt")
+    monkeypatch.setattr(roster, "rows", lambda y, m: have if (y, m) == (2026, 12) else {})
+    monkeypatch.setattr(roster, "db_url", lambda: "url")
+    sent = []
+    monkeypatch.setattr(roster, "telegram", sent.append)
+    today = date(2026, 12, 3)
+    assert len(jobs.alert_issues(today)) == 2 and len(sent) == 1
+    assert jobs.alert_issues(today) == [] and len(sent) == 1  # 같은 문제는 한 번만
+    have[d] = _page("김다영", "김성철", "장현수", "양승호")
+    assert jobs.alert_issues(today) == []  # 고쳐짐
+    have[d] = _page("김다영", "김성철", "양승호", "양승호")
+    assert len(jobs.alert_issues(today)) == 2  # 다시 생기면 또 알림
