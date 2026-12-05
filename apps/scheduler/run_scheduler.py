@@ -12,7 +12,7 @@
 - 주일 찬양 가사(apps.church_lyrics): 수 08:35 ``rename`` · 토 08:30 ``pp-sync`` · 토 09:00 ``lyrics`` (종료 코드 2=콘티 없음이면 토 11~21시 2시간마다 · 주일 07:00 다시) · 매시 10분 ``harvest`` (사역 일정 담당 → 주일 페이지) · 2분마다 ``roster-sync`` (사역 일정 DB 가 바뀌었을 때만 표 다시 그림, 불가 · 중복 칸 알림) · 실패는 텔레그램(같은 작업 6시간에 한 번).
   방송팀 사역 일정: 일 15:00 ``roster-open`` · 목 09:00 ``roster-make`` — 둘 다 그 달 마지막 주일 다음 주에만 동작.
   ``NOTION_TOKEN`` 있고 ``CHURCH_LYRICS_SCHEDULE_ENABLED``≠0 일 때. 결과는 ``.cron/job_runs.jsonl`` (event=church_lyrics_run).
-- 주간 점검(docs/experiments/foundation_1031 §6): 일 **04:00** ``scripts/weekly_check.sh`` 백그라운드 → ``foundation_1031/weekly.md`` 에 한 줄.
+- 주간 점검(docs/experiments/foundation_1031 §6): 일 **05:00** ``scripts/weekly_check.sh`` 백그라운드 → ``foundation_1031/weekly.md`` 에 한 줄.
 - cron_engine: 1분마다 due job 체크 → LangGraph 트리거 → 텔레그램 선톡 (agent_bot 단독 실행 시에도 동일 worker 가 뜸, 락으로 중복 방지)
 - 메인 루프: ``SCHEDULER_POLL_SEC``(기본 30초) 간격으로 ``run_pending`` — 예약 시각 부근 재김이 더 촘촘함.
 - 프로세스 기동 직후: 서울 당일·각 작업 시각+grace 이후면 ``morning_scraper`` / Phase35 / arXiv / Boardroom 보충 시도(LLM 토론 배치 제외).
@@ -780,7 +780,8 @@ def main() -> None:
         schedule.every().thursday.at("09:00").do(_spawn_church_lyrics, "roster-make")
         schedule.every(2).minutes.do(run_church_roster_sync)
 
-    schedule.every().sunday.at("04:00").do(run_weekly_check)
+    # 04:00 → 05:00 (12-06 사용자 승인): 챗봇 04:00 · 04:30 긱뉴스 35B 가 27B · 9B 와 같이 올라 스왑 · 시간 오염 위험 (12-06 은 E 측정과도 겹쳐 67.3s, 전주 35.6s)
+    schedule.every().sunday.at("05:00").do(run_weekly_check)
 
     # cron_engine: 1분마다 due job 체크 (agent_bot 과 중복 시 파일 락으로 1곳만 실행)
     start_cron_worker_daemon(respect_agent_disable_env=False)
@@ -827,7 +828,7 @@ def main() -> None:
         )
     else:
         print("   - 주일 찬양: NOTION_TOKEN 없음 또는 CHURCH_LYRICS_SCHEDULE_ENABLED=0 — 등록 생략")
-    print("   - 주간 점검: 일 04:00 real40 → docs/experiments/foundation_1031/weekly.md (백그라운드, 로그: .cron/weekly_check_stdout.log)")
+    print("   - 주간 점검: 일 05:00 real40 → docs/experiments/foundation_1031/weekly.md (백그라운드, 로그: .cron/weekly_check_stdout.log)")
     print("   - cron_engine: 1분마다 due job 체크 → 텔레그램 선톡")
     poll_sec = _scheduler_poll_sec()
     print(f"   - 메인 루프 폴링: {poll_sec}s · SCHEDULER_POLL_SEC")
