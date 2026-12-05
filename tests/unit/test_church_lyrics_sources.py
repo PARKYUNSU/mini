@@ -181,7 +181,7 @@ def test_second_search_uses_title_from_video(fake, monkeypatch):
     monkeypatch.setattr(sources, "youtube_title", lambda url: "팀 - 첫째 곡 노래 / Song")
     monkeypatch.setattr(sources, "search", lambda q: asked.append(q) or [])
     assert sources.candidates("첫째 곡 노래 가사말", "https://youtu.be/x") == []
-    assert asked == ["첫째 곡 노래 가사말 가사 찬양 CCM", "첫째 곡 노래 가사 찬양 CCM"]
+    assert asked == ["첫째 곡 노래 가사말 가사 찬양 CCM", "첫째 곡 노래 가사말 가사", "첫째 곡 노래 가사 찬양 CCM", "첫째 곡 노래 가사"]
 
 
 def test_trace_counts_each_stage(fake, monkeypatch):
@@ -193,3 +193,14 @@ def test_trace_counts_each_stage(fake, monkeypatch):
     trace = {}
     sources.candidates("첫째 곡 노래 가사말", "https://youtu.be/x", trace=trace)
     assert trace == {"search": 0, "pages": 0, "located": 0, "retry": "첫째 곡 노래"}
+
+
+def test_plain_query_when_first_pages_have_no_lyrics(fake, monkeypatch):
+    # 12-05 '나의 약함은 나의 자랑이요': 첫 검색어 페이지에서 가사를 못 찾으면 '곡명 가사'로 다른 사이트를 더 봅니다
+    by_query = {"첫째 곡 가사 찬양 CCM": [{"url": "https://a.example/1", "raw_content": PAGE}],
+                "첫째 곡 가사": [{"url": "https://a.example/2", "raw_content": PAGE},   # 본 사이트는 다시 안 보냄
+                                 {"url": "https://b.example/1", "raw_content": PAGE}]}
+    monkeypatch.setattr(sources, "search", lambda q: by_query[q])
+    answers = iter(['{"spans": [{"doc": 0, "found": false, "start": 0, "end": 0}]}', fake["answer"]])
+    monkeypatch.setattr(agent_gemini, "gemini_sdk_generate_json", lambda keys, model, prompt: next(answers))
+    assert [c.url for c in sources.candidates("첫째 곡")] == ["https://b.example/1"]

@@ -204,30 +204,35 @@ def youtube_song_title(hint: str | None, title: str) -> str | None:
 def _collect(title: str, hint: str | None, want: int, max_docs: int, trace: dict) -> list[Candidate]:
     from .setlist import norm
 
-    hits, domains = [], set()
-    results = search(f"{title} 가사 찬양 CCM")
-    trace["search"] = trace.get("search", 0) + len(results)
-    for hit in results:
-        domain = urllib.parse.urlparse(hit["url"]).netloc
-        text = hit["raw_content"][:MAX_CHARS]
-        if domain.endswith(EXCLUDED_DOMAINS) or domain.endswith("bugs.co.kr"):  # 벅스는 아래에서 직접 받습니다
-            continue
-        if site(hit["url"]) in domains or norm(title) not in norm(text):  # 곡명이 없는 페이지는 모델에 보내지 않음
-            continue
-        domains.add(site(hit["url"]))
-        hits.append((hit["url"], [ln.rstrip() for ln in text.splitlines()][:MAX_LINES]))
-        if len(hits) >= max_docs:
-            break
-    trace["pages"] = trace.get("pages", 0) + len(hits)
-    out = []
-    if hits:
-        for (page_url, lines), span in zip(hits, locate(title, hint, [lines for _, lines in hits])):
-            if not span:
+    domains, out = set(), []
+    # '찬양 CCM' 을 붙이면 찬송가·옛 곡은 곡명 없는 페이지만 나올 때가 있어(12-05 '내 영혼이 은총입어'),
+    # 가사를 못 찾으면 '곡명 가사'로 한 번 더(이미 본 사이트는 빼고)
+    for query in (f"{title} 가사 찬양 CCM", f"{title} 가사"):
+        hits = []
+        results = search(query)
+        trace["search"] = trace.get("search", 0) + len(results)
+        for hit in results:
+            domain = urllib.parse.urlparse(hit["url"]).netloc
+            text = hit["raw_content"][:MAX_CHARS]
+            if domain.endswith(EXCLUDED_DOMAINS) or domain.endswith("bugs.co.kr"):  # 벅스는 아래에서 직접 받습니다
                 continue
-            lyrics = tidy("\n".join(lines[span[0]:span[1] + 1]))
-            # 줄바꿈 없이 한 줄로 붙은 가사도 대조용으로 받습니다(너무 짧은 조각만 버림)
-            if len(key(lyrics)) >= 15 and len(lyrics.splitlines()) <= 150:
-                out.append(Candidate(page_url, lyrics))
+            if site(hit["url"]) in domains or norm(title) not in norm(text):  # 곡명이 없는 페이지는 모델에 보내지 않음
+                continue
+            domains.add(site(hit["url"]))
+            hits.append((hit["url"], [ln.rstrip() for ln in text.splitlines()][:MAX_LINES]))
+            if len(hits) >= max_docs:
+                break
+        trace["pages"] = trace.get("pages", 0) + len(hits)
+        if hits:
+            for (page_url, lines), span in zip(hits, locate(title, hint, [lines for _, lines in hits])):
+                if not span:
+                    continue
+                lyrics = tidy("\n".join(lines[span[0]:span[1] + 1]))
+                # 줄바꿈 없이 한 줄로 붙은 가사도 대조용으로 받습니다(너무 짧은 조각만 버림)
+                if len(key(lyrics)) >= 15 and len(lyrics.splitlines()) <= 150:
+                    out.append(Candidate(page_url, lyrics))
+        if out:
+            break
     out = out[:want]
     trace["located"] = trace.get("located", 0) + len(out)
     # 벅스 robots.txt 가 자동 수집을 막고 있어 기본은 끕니다

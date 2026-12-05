@@ -1,6 +1,6 @@
 import pytest
 
-from apps.church_lyrics.setlist import Song, clean_title, parse
+from apps.church_lyrics.setlist import Song, clean_title, parse, titles
 
 pytestmark = pytest.mark.unit
 
@@ -103,3 +103,9 @@ def test_parse_1122_page_shape():
         Song("주의 손이", "https://youtu.be/c"),
         Song("그 사랑 얼마나", None, "설교 후 찬양"),
     ]
+
+
+def test_slash_medley_and_glued_key():
+    # 12-06 콘티: '나의 약함은 나의 자랑이요 F->G / 밤이나 낮이나G' 가 한 곡으로 남아 검색 실패
+    assert [t for t, _ in titles("나의 약함은 나의 자랑이요 F->G / 밤이나 낮이나G")] == ["나의 약함은 나의 자랑이요", "밤이나 낮이나"]
+    assert [t for t, _ in titles("주의 사랑 (E, 브릿지/후렴만)")] == ["주의 사랑"]
