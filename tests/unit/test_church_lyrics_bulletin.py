@@ -98,3 +98,11 @@ def test_copy_text_adds_link_only_when_not_in_body():
 def test_qr_name_changes_with_link():
     assert bulletin.qr_name("https://a") != bulletin.qr_name("https://b")
     assert bulletin.qr_name("https://a").endswith(".png")
+
+
+def test_qr_link_from_field_or_first_url_in_body():
+    a = page("기도회", "2026-12-01T01:00:00.000Z", body="- 신청: https://bit.ly/엎드림기도회기도신청서\n- 장소: 벤처룸")
+    assert bulletin.qr_link(a) == "https://bit.ly/" + bulletin.urllib.parse.quote("엎드림기도회기도신청서")
+    a["properties"]["링크"] = {"type": "url", "url": "https://x.y/form"}
+    assert bulletin.qr_link(a) == "https://x.y/form"
+    assert bulletin.qr_link(page("환영", "2026-12-01T01:00:00.000Z", body="B2 입구")) == ""

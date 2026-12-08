@@ -9,7 +9,9 @@
 from __future__ import annotations
 
 import os
+import re
 import tempfile
+import urllib.parse
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
 
@@ -191,13 +193,23 @@ def qr_name(link: str) -> str:
     return f"QR-{hashlib.sha1(link.encode()).hexdigest()[:8]}.png"  # 링크가 바뀌면 이름이 달라져 다시 만듦
 
 
+_URL = re.compile(r"https?://[^\s)\]>\"']+")
+
+
+def qr_link(page) -> str:
+    """QR 로 만들 주소: '링크' 칸, 없으면 내용의 첫 URL. shortcut: 내용에 URL 이 여럿이면 첫 것만, 필요해지면 링크 칸을 쓰게 안내."""
+    link = special._txt(page, "링크") or next(iter(_URL.findall(special._txt(page, "내용"))), "")
+    # 한글 주소(bit.ly/엎드림…)는 퍼센트 인코딩해야 어느 폰 카메라로도 같은 곳으로 열림
+    return urllib.parse.quote(link, safe=":/?#[]@!$&'()*+,;=%~") if link else ""
+
+
 def ensure_qr(page) -> bool:
     """'링크' 칸이 있으면 QR 그림을 만들어 'QR' 칸에 붙입니다. 이미 같은 링크의 QR 이면 그대로. 만들었으면 True."""
     import io
 
     import segno
 
-    link = special._txt(page, "링크")
+    link = qr_link(page)
     if not link or "QR" not in page["properties"]:
         return False
     name = qr_name(link)
@@ -232,7 +244,7 @@ def sync(day: date, sunday_page_id: str | None, songs) -> bool:
     if fill:
         page = notion.call("PATCH", f"/pages/{page['id']}", {"properties": fill})
     pages = notion.query(_notice_db(), {"sorts": [{"timestamp": "created_time", "direction": "ascending"}]})
-    if any([ensure_qr(p) for p in pages if special._txt(p, "링크")]):  # 리스트로: 하나 만들고 멈추지 않게
+    if any([ensure_qr(p) for p in pages if qr_link(p)]):  # 리스트로: 하나 만들고 멈추지 않게
         pages = notion.query(_notice_db(), {"sorts": [{"timestamp": "created_time", "direction": "ascending"}]})
     ads, events = notices(day, pages)
     want = _box(day, ads, events, copy_text(page, songs, ads, events), form_url())
