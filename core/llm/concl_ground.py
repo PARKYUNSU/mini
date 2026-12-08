@@ -83,9 +83,14 @@ def body_number_sentences(answer: str, limit: int = 3) -> list[str]:
 _ADVISE_REC = re.compile(r"(?:선택|사용|적용|고려|활용|도입)(?:하여|하되|해\s|할 수)|좋습니다|좋다")
 
 
+# 조건 없이 단정하는 권고 '…를 선택하는 것이 권장된다' (12-05 E2 P01 — _COND 가 없어 검사를 비켜 갔다)
+_ADVISE_FLAT = re.compile(r"(?:하는|할)\s*것이\s*(?:권장|바람직|추천|좋)|권장(?:된다|한다|됩니다|합니다|드립니다)"
+                          r"|바람직(?:하다|합니다)|추천(?:한다|된다|합니다|됩니다|드립니다)")
+
+
 def rec_sentences(concl: str, wide: bool = False) -> list[str]:
     return [s for s in _SENT.split(concl.strip())
-            if _COND.search(s) and (_ADVISE.search(s) or (wide and _ADVISE_REC.search(s)))]
+            if (_COND.search(s) and (_ADVISE.search(s) or (wide and _ADVISE_REC.search(s)))) or _ADVISE_FLAT.search(s)]
 
 
 def ground_prompt(question: str, items: list[str], sents: list[str]) -> str:

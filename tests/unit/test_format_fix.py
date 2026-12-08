@@ -103,5 +103,6 @@ def test_terms_heldout_1202():
     src = "ontology population and judge-guided refinement"
     out, n = fix_terms("이름 서브게이트를 비교하고 서로대용과 함께, 온톨로리와 오로니톨로지, 포플레이션을 다루고 인구조사, 판사 유도 반복", src)
     assert out == "이름 대체 이름을 비교하고 대체 이름과 함께, 온톨로지와 온톨로지, 인스턴스 채우기를 다루고 인스턴스 채우기, 판정자 유도 반복", out
+    assert fix_terms("판사 안내 정제", src)[0] == "판정자 유도 정제"  # 12-06 e3 P07
     # 컨텍스트에 ontology population 이 없으면 일반어 '인구조사' 는 그대로
     assert fix_terms("인구조사 자료", "census data")[0] == "인구조사 자료"

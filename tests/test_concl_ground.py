@@ -147,3 +147,10 @@ def test_rec_sentences_wide_only_for_rec():
     s = "• 충돌 증거가 있는 상황에서는 ConflictScore를 사용하여 과신된 주장을 감지할 수 있습니다."
     assert not cg.rec_sentences(s)
     assert cg.rec_sentences(s, wide=True) == [s]
+
+
+def test_rec_sentences_flat_advice():  # 조건 없는 단정 권고도 검사 (12-05 E2 P01)
+    s = "따라서 전체 매칭 과정에서는 크로스-인코더 기반 언어 모델을 선택하는 것이 권장된다."
+    assert cg.rec_sentences(s) == [s]
+    assert cg.rec_sentences("X 를 쓰는 것이 바람직하다.") and cg.rec_sentences("Y 를 추천합니다.")
+    assert not cg.rec_sentences("이 연구는 권장 사항 목록을 정리했다.")
