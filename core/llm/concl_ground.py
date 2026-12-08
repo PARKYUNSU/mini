@@ -88,9 +88,12 @@ _ADVISE_FLAT = re.compile(r"(?:하는|할)\s*것이\s*(?:권장|바람직|추천
                           r"|바람직(?:하다|합니다)|추천(?:한다|된다|합니다|됩니다|드립니다)")
 
 
+def _rec_old(s: str, wide: bool) -> bool:  # 12-08 전 규칙(조건 + 권고)
+    return bool(_COND.search(s) and (_ADVISE.search(s) or (wide and _ADVISE_REC.search(s))))
+
+
 def rec_sentences(concl: str, wide: bool = False) -> list[str]:
-    return [s for s in _SENT.split(concl.strip())
-            if (_COND.search(s) and (_ADVISE.search(s) or (wide and _ADVISE_REC.search(s)))) or _ADVISE_FLAT.search(s)]
+    return [s for s in _SENT.split(concl.strip()) if _rec_old(s, wide) or _ADVISE_FLAT.search(s)]
 
 
 def ground_prompt(question: str, items: list[str], sents: list[str]) -> str:
@@ -172,9 +175,11 @@ def drop_ungrounded(answer: str, question: str, model_kw: dict) -> tuple[str, di
         return answer, {}
     from core.llm.doc_judge import is_recommend
 
-    sents = rec_sentences(p[3], wide=is_recommend(question))
+    wide = is_recommend(question)
+    sents = rec_sentences(p[3], wide=wide)
     if not sents:
         return answer, {"권고": 0}
+    nflat = sum(not _rec_old(s, wide) for s in sents)  # _ADVISE_FLAT 로만 잡힌 문장 — 주간 집계용
     from langchain_core.messages import HumanMessage
     from langchain_ollama import ChatOllama
 
@@ -185,7 +190,7 @@ def drop_ungrounded(answer: str, question: str, model_kw: dict) -> tuple[str, di
         raw = str(llm.invoke([HumanMessage(content=ground_prompt(question, _items(p[1]), sents))]).content or "")
     except Exception as exc:  # 검사를 못 해도 답은 낸다
         print(f"[DEBUG] concl_ground 실패: {type(exc).__name__}")
-        return answer, {"권고": len(sents), "오류": True}
+        return answer, {"권고": len(sents), "flat": nflat, "오류": True}
     pairs = parse_pairs(raw, len(sents))
     bad, trimmed = [], {}
     for sent, ps in zip(sents, pairs):
@@ -202,7 +207,7 @@ def drop_ungrounded(answer: str, question: str, model_kw: dict) -> tuple[str, di
                 trimmed[sent] = t
                 continue
         bad.append(sent)
-    info = {"권고": len(sents), "버림": bad, "짝 뺌": list(trimmed.values()), "raw": raw[:600]}
+    info = {"권고": len(sents), "flat": nflat, "버림": bad, "짝 뺌": list(trimmed.values()), "raw": raw[:600]}
     flat = [ok for ps in pairs for _, ok in ps]
     if flat and not any(flat):  # 권고 짝이 전부 근거 없음 — 지우지 않고 알린다(일반 결론으로 다시 쓰기는 호출한 쪽)
         return answer, {**info, "버림": [], "짝 뺌": [], "전부 근거 없음": True}

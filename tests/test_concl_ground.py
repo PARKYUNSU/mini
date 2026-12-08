@@ -154,3 +154,5 @@ def test_rec_sentences_flat_advice():  # 조건 없는 단정 권고도 검사 (
     assert cg.rec_sentences(s) == [s]
     assert cg.rec_sentences("X 를 쓰는 것이 바람직하다.") and cg.rec_sentences("Y 를 추천합니다.")
     assert not cg.rec_sentences("이 연구는 권장 사항 목록을 정리했다.")
+    assert cg._rec_old("만약 비용이 중요하다면 X 를 선택하는 것이 좋습니다.", False)
+    assert not cg._rec_old(s, False)  # flat 으로만 잡힘 → 주간 집계 'flat'
