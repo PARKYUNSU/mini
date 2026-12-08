@@ -36,6 +36,11 @@ def deadline(day: date) -> datetime:
     return datetime(day.year, day.month, day.day, tzinfo=KST) - timedelta(hours=hours)
 
 
+def _title(page) -> str:
+    """제목 칸. 폼에서 질문 이름을 바꾸면 칸 이름도 바뀌어서(12-08 '제목' → '광고 제목') 이름 대신 종류로 찾습니다."""
+    return notion.page_title(page).strip()
+
+
 def _d(s: str) -> date | None:
     return date.fromisoformat(s) if s else None
 
@@ -67,7 +72,7 @@ def notices(day: date, pages=None) -> tuple[list[dict], list[dict]]:
         pages = notion.query(_notice_db(), {"sorts": [{"timestamp": "created_time", "direction": "ascending"}]})
     on = []
     for p in pages:
-        if not special._txt(p, "제목") or (p["properties"].get("주보 제외") or {}).get("checkbox"):
+        if not _title(p) or (p["properties"].get("주보 제외") or {}).get("checkbox"):
             continue
         start, end = window(p)
         if start <= day <= end:
@@ -86,11 +91,11 @@ def copy_text(row, songs, ads, events) -> str:
     after = [s for s in songs if s.role != "찬양"]
     out += ["", "[찬양]"] + [f"{i}. {s.title}" for i, s in enumerate(main, 1)]
     out += [f"* {s.role} – {s.title}" for s in after]
-    out += ["", "[공동체 일정]"] + [f"{special._txt(p, '제목')}" + (f" - {special._txt(p, '내용')}" if special._txt(p, "내용") else "")
+    out += ["", "[공동체 일정]"] + [f"{_title(p)}" + (f" - {special._txt(p, '내용')}" if special._txt(p, "내용") else "")
                                  for p in events]
     out += ["", "[광고]"]
     for i, p in enumerate(ads, 1):
-        out.append(f"{i}. {special._txt(p, '제목')}")
+        out.append(f"{i}. {_title(p)}")
         out += [ln for ln in special._txt(p, "내용").splitlines() if ln.strip()]
     return "\n".join(out)
 
@@ -209,9 +214,9 @@ def alert_due(day: date, now: datetime | None = None) -> bool:
         pass
     pages = notion.query(_notice_db())
     ads, events = notices(day, pages)
-    late = [p for p in pages if special._txt(p, "제목") and _created(p) > deadline(day)]
+    late = [p for p in pages if _title(p) and _created(p) > deadline(day)]
     roster.telegram(f"📰 {day.month}/{day.day} 주보 광고 마감\n광고 {len(ads)}건 · 일정 {len(events)}건"
-                    + "".join(f"\n- {special._txt(p, '제목')}" for p in ads)
+                    + "".join(f"\n- {_title(p)}" for p in ads)
                     + (f"\n마감 뒤 신청 {len(late)}건은 다음 주로" if late else ""))
     with open(DUE_SEEN, "w") as f:
         f.write(day.isoformat())
@@ -228,7 +233,8 @@ def show_hub(hub_id, day: date) -> bool:
     head = notion.text(f"{MARK}{day.month}/{day.day} 주보 광고 · 마감 {due.month}/{due.day}"
                        f"({'월화수목금토일'[due.weekday()]}) {due:%H:%M} · ")
     head += [{"type": "text", "text": {"content": "광고 신청하기", "link": {"url": form_url()}}}]
-    items = [GUIDE] + ([f"{special._txt(p, '제목')}" for p in events + ads] or ["아직 신청 없음"])
+    who = lambda p: f" ({special._txt(p, '담당자')})" if special._txt(p, "담당자") else ""  # noqa: E731
+    items = [GUIDE] + ([f"{_title(p)}{who(p)}" for p in events + ads] or ["아직 신청 없음"])
     want = {"type": "callout", "callout": {"rich_text": head, "icon": {"emoji": "📢"}, "color": "blue_background",
                                            "children": [{"type": "paragraph", "paragraph": {"rich_text": notion.text(GUIDE)}}]
                                            + [{"type": "bulleted_list_item",
@@ -247,3 +253,28 @@ def show_hub(hub_id, day: date) -> bool:
         after = blocks[marks[-1]]["id"] if marks else None
     notion.append(hub_id, [want], after=after)
     return True
+
+
+NOTICE_SEEN = os.path.join(os.path.dirname(__file__), "..", "..", ".cron", "church_notice_seen.txt")
+
+
+def alert_new(pages=None) -> list[str]:
+    """새 광고 신청을 텔레그램으로(엉뚱한 신청은 '주보 제외' 체크로 뺌). 처음 실행 때는 기억만 합니다."""
+    pages = notion.query(_notice_db()) if pages is None else pages
+    pages = [p for p in pages if _title(p)]
+    try:
+        seen, first = set(open(NOTICE_SEEN).read().split()), False
+    except FileNotFoundError:
+        seen, first = set(), True
+    new = [p for p in pages if p["id"] not in seen]
+    if new and not first:
+        lines = []
+        for p in new:
+            start, end = window(p)
+            when = f"{start.month}/{start.day}" + ("부터 매주" if end == FAR else f"~{end.month}/{end.day}" if end != start else "")
+            lines.append(f"- {_title(p)} ({special._txt(p, '담당자') or '이름 없음'}) · {when} 주보")
+        roster.telegram("📢 새 광고 신청\n" + "\n".join(lines) + "\n이상하면 '광고 신청'에서 '주보 제외' 체크\n"
+                        + notion.call("GET", f"/databases/{_notice_db()}").get("url", ""))
+    with open(NOTICE_SEEN, "w") as f:
+        f.write("\n".join(sorted(seen | {p["id"] for p in pages})) + "\n")
+    return [] if first else [p["id"] for p in new]

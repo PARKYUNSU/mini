@@ -70,3 +70,17 @@ def test_prefill_copies_repeating_cells_from_last_week(monkeypatch):
     monkeypatch.delenv("NOTION_SPECIAL_DB_ID", raising=False)
     got = {k: v["rich_text"][0]["text"]["content"] for k, v in bulletin.prefill(now, SUN).items()}
     assert got == {"찬양": "레브워십"}  # 기도는 매주 바뀌는 칸이라 안 가져오고, 사람이 쓴 설교는 그대로
+
+
+def test_alert_new_seeds_then_alerts(monkeypatch, tmp_path):
+    monkeypatch.setattr(bulletin, "NOTICE_SEEN", str(tmp_path / "seen.txt"))
+    sent = []
+    monkeypatch.setattr(bulletin.roster, "telegram", sent.append)
+    monkeypatch.setattr(bulletin.notion, "call", lambda *a, **k: {"url": "u"})
+    monkeypatch.setattr(bulletin, "_notice_db", lambda: "db")
+    a = page("헌금", "2026-12-01T01:00:00.000Z", weekly=True); a["id"] = "a"
+    b = page("새 모임", "2026-12-08T01:00:00.000Z"); b["id"] = "b"
+    assert bulletin.alert_new([a]) == [] and sent == []          # 처음엔 기억만
+    assert bulletin.alert_new([a, b]) == ["b"]
+    assert "새 모임 (이름 없음) · 12/13 주보" in sent[0]
+    assert bulletin.alert_new([a, b]) == []

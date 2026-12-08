@@ -343,6 +343,7 @@ def bulletin_job(pages=None) -> int:
         hub = notion.call("GET", f"/databases/{_env('NOTION_SUNDAY_DB_ID')}")["parent"]["page_id"]
         bulletin.show_hub(hub, day)
         bulletin.alert_due(day)
+        bulletin.alert_new()
     except notion.NotionError as e:
         print("주보 실패:", str(e)[:200])
         return 1
