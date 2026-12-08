@@ -6,6 +6,7 @@
   python -m apps.church_lyrics pp-sync             # 교회 ProPresenter 찬양 라이브러리 사본 받기(GET 만)
   python -m apps.church_lyrics roster-open         # 마지막 주일: 다음 달 '사역 일정' 줄 만들고 알림
   python -m apps.church_lyrics roster-make [--month YYYY-MM] [--dry-run]  # 그 주 목요일: 빈 자리 배정
+  python -m apps.church_lyrics sermon 본문_자막.hwp [--preacher 이름]  # 설교 본문 자막 슬라이드 글자 출력
 
 종료 코드: 0 정상 · 1 주일 페이지/'02 찬양' 제목 없음 · 2 콘티가 아직 비어 있음(스케줄러가 2시간 뒤 재시도)
 """
@@ -16,7 +17,7 @@ import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import special, compare, notion, propresenter, roster, setlist, sources
+from . import special, compare, hwp, notion, propresenter, roster, sermon, setlist, sources
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 KST = timezone(timedelta(hours=9))
@@ -439,6 +440,15 @@ def roster_job(cmd, month=None, dry_run=False) -> int:
     return 0
 
 
+def sermon_job(path, preacher="") -> int:
+    s = sermon.parse(hwp.text(path))
+    for w in s.warnings:
+        print("⚠️", w)
+    for label, text in sermon.slides(s, preacher):
+        print(f"\n── {label} ──\n{text.replace(chr(13), chr(10))}")
+    return 0
+
+
 def main(argv=None) -> int:
     from dotenv import load_dotenv
 
@@ -456,7 +466,12 @@ def main(argv=None) -> int:
     p = sub.add_parser("lyrics")
     p.add_argument("--date", help="YYYY-MM-DD (기본: 다가오는 주일)")
     p.add_argument("--dry-run", action="store_true", help="노션에 쓰지 않고 결과만 출력")
+    p = sub.add_parser("sermon", help="설교 본문 자막 원고(HWP) → 슬라이드 글자 출력")
+    p.add_argument("file")
+    p.add_argument("--preacher", default="", help="설교 표지에 넣을 설교자")
     args = parser.parse_args(argv)
+    if args.cmd == "sermon":
+        return sermon_job(args.file, args.preacher)
     if args.cmd == "rename":
         return rename_job()
     if args.cmd == "harvest":
