@@ -121,7 +121,7 @@ def alert_new() -> list[str]:
     seen = set() if first_run else set(SEEN.read_text().split())
     new = [p for p in pages if p["id"] not in seen and _txt(p, "곡 제목")]
     if new and not first_run:
-        roster.telegram("🎤 새 특송 신청\n" + "\n\n".join(
+        roster.notify("🎤 새 특송 신청\n" + "\n\n".join(
             f"{_txt(p, '날짜') or '날짜 없음'}\n" + "\n".join(lines(p)[:-1])
             for p in new) + "\n" + notion.call("GET", f"/databases/{_db()}").get("url", ""))
     SEEN.parent.mkdir(parents=True, exist_ok=True)

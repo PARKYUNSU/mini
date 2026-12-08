@@ -176,9 +176,33 @@ def sync_week(sunday_page, day: date) -> bool:
     return bool(new)
 
 
-def telegram(text: str) -> None:
-    token = (os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("TELEGRAM_TOKEN") or "").strip()
-    chat = (os.getenv("TELEGRAM_ADMIN_ID") or os.getenv("ALLOWED_CHAT_ID") or "").split(",")[0].strip()
+def church_chats() -> list[tuple[str, str, str]]:
+    """교회 봇이 최근 받은 메시지의 (chat id, 종류, 그룹 이름). 그룹 id 를 찾을 때 한 번 씁니다(토큰은 출력 안 함)."""
+    import json
+
+    token = os.environ["CHURCH_TELEGRAM_TOKEN"].strip()
+    res = json.load(urllib.request.urlopen(f"https://api.telegram.org/bot{token}/getUpdates", timeout=15))
+    seen = {}
+    for u in res.get("result", []):
+        chat = (u.get("message") or u.get("my_chat_member") or {}).get("chat") or {}
+        if chat:
+            seen[str(chat["id"])] = (chat.get("type", ""), chat.get("title") or "(개인 대화)")
+    return [(k, *v) for k, v in seen.items()]
+
+
+def notify(text: str) -> None:
+    """담당자 그룹 알림(새 특송 · 새 광고 · 광고 마감). 교회 봇이 없으면 관리자에게."""
+    telegram(text, group=True)
+
+
+def telegram(text: str, group: bool = False) -> None:
+    """관리자(나)에게. group=True 면 교회 봇(CHURCH_TELEGRAM_TOKEN)으로 담당자 그룹(CHURCH_TELEGRAM_CHAT_ID)에,
+    교회 봇이 아직 없으면 관리자에게."""
+    if group and os.getenv("CHURCH_TELEGRAM_TOKEN") and os.getenv("CHURCH_TELEGRAM_CHAT_ID"):
+        token, chat = os.environ["CHURCH_TELEGRAM_TOKEN"].strip(), os.environ["CHURCH_TELEGRAM_CHAT_ID"].strip()
+    else:
+        token = (os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("TELEGRAM_TOKEN") or "").strip()
+        chat = (os.getenv("TELEGRAM_ADMIN_ID") or os.getenv("ALLOWED_CHAT_ID") or "").split(",")[0].strip()
     if not token or not chat:
         print("텔레그램 설정 없음 — 보내지 않음")
         return

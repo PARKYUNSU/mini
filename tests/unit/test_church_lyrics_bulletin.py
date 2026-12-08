@@ -75,7 +75,7 @@ def test_prefill_copies_repeating_cells_from_last_week(monkeypatch):
 def test_alert_new_seeds_then_alerts(monkeypatch, tmp_path):
     monkeypatch.setattr(bulletin, "NOTICE_SEEN", str(tmp_path / "seen.txt"))
     sent = []
-    monkeypatch.setattr(bulletin.roster, "telegram", sent.append)
+    monkeypatch.setattr(bulletin.roster, "notify", sent.append)
     monkeypatch.setattr(bulletin.notion, "call", lambda *a, **k: {"url": "u"})
     monkeypatch.setattr(bulletin, "_notice_db", lambda: "db")
     a = page("헌금", "2026-12-01T01:00:00.000Z", weekly=True); a["id"] = "a"
@@ -84,3 +84,17 @@ def test_alert_new_seeds_then_alerts(monkeypatch, tmp_path):
     assert bulletin.alert_new([a, b]) == ["b"]
     assert "새 모임 (이름 없음) · 12/13 주보" in sent[0]
     assert bulletin.alert_new([a, b]) == []
+
+
+def test_copy_text_adds_link_only_when_not_in_body():
+    a = page("모임", "2026-12-01T01:00:00.000Z", body="신청: https://x.y/1")
+    a["properties"]["링크"] = {"type": "url", "url": "https://x.y/1"}
+    b = page("콘서트", "2026-12-01T01:00:00.000Z", body="오후 5시")
+    b["properties"]["링크"] = {"type": "url", "url": "https://x.y/2"}
+    text = bulletin.copy_text(None, [], [a, b], [])
+    assert text.count("https://x.y/1") == 1 and "- 링크: https://x.y/2" in text
+
+
+def test_qr_name_changes_with_link():
+    assert bulletin.qr_name("https://a") != bulletin.qr_name("https://b")
+    assert bulletin.qr_name("https://a").endswith(".png")

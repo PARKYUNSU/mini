@@ -6,6 +6,7 @@
   python -m apps.church_lyrics pp-sync             # 교회 ProPresenter 찬양 라이브러리 사본 받기(GET 만)
   python -m apps.church_lyrics roster-open         # 마지막 주일: 다음 달 '사역 일정' 줄 만들고 알림
   python -m apps.church_lyrics roster-make [--month YYYY-MM] [--dry-run]  # 그 주 목요일: 빈 자리 배정
+  python -m apps.church_lyrics church-chats       # 교회 봇이 들어간 텔레그램 그룹 id 찾기
   python -m apps.church_lyrics bulletin           # 주보: 광고 신청(마감까지) · 빈 칸 채우기 · 복사용 글 (매시 harvest 에 포함)
   python -m apps.church_lyrics sermon 본문_자막.hwp [--preacher 이름]  # 설교 본문 자막 슬라이드 글자 출력
 
@@ -492,11 +493,16 @@ def main(argv=None) -> int:
     p = sub.add_parser("lyrics")
     p.add_argument("--date", help="YYYY-MM-DD (기본: 다가오는 주일)")
     p.add_argument("--dry-run", action="store_true", help="노션에 쓰지 않고 결과만 출력")
+    sub.add_parser("church-chats", help="교회 봇이 들어간 그룹 id 찾기(CHURCH_TELEGRAM_CHAT_ID 넣을 값)")
     sub.add_parser("bulletin", help="다가오는 주일 주보 줄 · 복사용 글 · 허브 광고 상자")
     p = sub.add_parser("sermon", help="설교 본문 자막 원고(HWP) → 슬라이드 글자 출력")
     p.add_argument("file")
     p.add_argument("--preacher", default="", help="설교 표지에 넣을 설교자")
     args = parser.parse_args(argv)
+    if args.cmd == "church-chats":
+        for chat in roster.church_chats():
+            print(*chat)
+        return 0
     if args.cmd == "bulletin":
         return bulletin_job()
     if args.cmd == "sermon":

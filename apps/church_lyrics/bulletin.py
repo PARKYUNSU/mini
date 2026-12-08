@@ -97,6 +97,9 @@ def copy_text(row, songs, ads, events) -> str:
     for i, p in enumerate(ads, 1):
         out.append(f"{i}. {_title(p)}")
         out += [ln for ln in special._txt(p, "내용").splitlines() if ln.strip()]
+        link = special._txt(p, "링크")
+        if link and link not in special._txt(p, "내용"):
+            out.append(f"- 링크: {link}")
     return "\n".join(out)
 
 
@@ -150,6 +153,11 @@ def prefill(page, day: date) -> dict:
     return {k: {"rich_text": notion.text(v)} for k, v in want.items() if not special._txt(page, k)}
 
 
+def _media(p) -> bool:
+    props = p["properties"]
+    return bool((props.get("이미지") or {}).get("files") or (props.get("QR") or {}).get("files"))
+
+
 def _box(day, ads, events, text, form) -> dict:
     due = deadline(day)
     wd = "월화수목금토일"[due.weekday()]
@@ -158,8 +166,49 @@ def _box(day, ads, events, text, form) -> dict:
     kids = [{"type": "paragraph", "paragraph": {"rich_text": notion.text(
                 "아래 글을 복사해 HWP 주보 틀에 붙여 넣으세요. 광고는 '광고 신청'에서 고치면 1시간 안에 다시 만들어집니다.")}},
             {"type": "code", "code": {"rich_text": notion.text(text), "language": "plain text"}}]
+    for i, p in enumerate(ads, 1):  # 그림은 복사용 글에 못 넣어 광고 페이지 링크로(노션 파일 주소는 1시간 뒤 만료)
+        if _media(p):
+            kids.append({"type": "bulleted_list_item", "bulleted_list_item": {"rich_text": notion.text(f"🖼 {i}. {_title(p)} — ")
+                         + [{"type": "text", "text": {"content": "이미지·QR 내려받기", "link": {"url": p["url"]}}}]}})
     return {"type": "callout", "callout": {"rich_text": head, "icon": {"emoji": "📰"},
                                            "color": "gray_background", "children": kids}}
+
+
+def _upload_png(name: str, data: bytes) -> str:
+    up = notion.call("POST", "/file_uploads", {"filename": name, "content_type": "image/png"})
+    boundary = "----qr" + os.urandom(8).hex()
+    body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n"
+            "Content-Type: image/png\r\n\r\n").encode() + data + f"\r\n--{boundary}--\r\n".encode()
+    req = urllib.request.Request(up["upload_url"], data=body, method="POST", headers={
+        "Authorization": "Bearer " + os.environ["NOTION_TOKEN"], "Notion-Version": notion.VERSION,
+        "Content-Type": f"multipart/form-data; boundary={boundary}"})
+    urllib.request.urlopen(req, timeout=30).read()
+    return up["id"]
+
+
+def qr_name(link: str) -> str:
+    import hashlib
+    return f"QR-{hashlib.sha1(link.encode()).hexdigest()[:8]}.png"  # 링크가 바뀌면 이름이 달라져 다시 만듦
+
+
+def ensure_qr(page) -> bool:
+    """'링크' 칸이 있으면 QR 그림을 만들어 'QR' 칸에 붙입니다. 이미 같은 링크의 QR 이면 그대로. 만들었으면 True."""
+    import io
+
+    import segno
+
+    link = special._txt(page, "링크")
+    if not link or "QR" not in page["properties"]:
+        return False
+    name = qr_name(link)
+    if any(f.get("name") == name for f in page["properties"]["QR"]["files"]):
+        return False
+    buf = io.BytesIO()
+    segno.make(link, error="m").save(buf, kind="png", scale=12, border=2)
+    fid = _upload_png(name, buf.getvalue())
+    notion.call("PATCH", f"/pages/{page['id']}", {"properties": {"QR": {"files": [
+        {"type": "file_upload", "file_upload": {"id": fid}, "name": name}]}}})
+    return True
 
 
 def form_url() -> str:
@@ -182,7 +231,10 @@ def sync(day: date, sunday_page_id: str | None, songs) -> bool:
         fill["주일 페이지"] = {"relation": [{"id": sunday_page_id}]}  # 수요일 주일 페이지가 생기기 전에 만든 줄
     if fill:
         page = notion.call("PATCH", f"/pages/{page['id']}", {"properties": fill})
-    ads, events = notices(day)
+    pages = notion.query(_notice_db(), {"sorts": [{"timestamp": "created_time", "direction": "ascending"}]})
+    if any([ensure_qr(p) for p in pages if special._txt(p, "링크")]):  # 리스트로: 하나 만들고 멈추지 않게
+        pages = notion.query(_notice_db(), {"sorts": [{"timestamp": "created_time", "direction": "ascending"}]})
+    ads, events = notices(day, pages)
     want = _box(day, ads, events, copy_text(page, songs, ads, events), form_url())
     blocks = notion.children(page["id"])
     old = next((b for b in blocks if b["type"] == "callout" and notion.block_text(b).startswith(MARK)), None)
@@ -215,7 +267,7 @@ def alert_due(day: date, now: datetime | None = None) -> bool:
     pages = notion.query(_notice_db())
     ads, events = notices(day, pages)
     late = [p for p in pages if _title(p) and _created(p) > deadline(day)]
-    roster.telegram(f"📰 {day.month}/{day.day} 주보 광고 마감\n광고 {len(ads)}건 · 일정 {len(events)}건"
+    roster.notify(f"📰 {day.month}/{day.day} 주보 광고 마감\n광고 {len(ads)}건 · 일정 {len(events)}건"
                     + "".join(f"\n- {_title(p)}" for p in ads)
                     + (f"\n마감 뒤 신청 {len(late)}건은 다음 주로" if late else ""))
     with open(DUE_SEEN, "w") as f:
@@ -273,7 +325,7 @@ def alert_new(pages=None) -> list[str]:
             start, end = window(p)
             when = f"{start.month}/{start.day}" + ("부터 매주" if end == FAR else f"~{end.month}/{end.day}" if end != start else "")
             lines.append(f"- {_title(p)} ({special._txt(p, '담당자') or '이름 없음'}) · {when} 주보")
-        roster.telegram("📢 새 광고 신청\n" + "\n".join(lines) + "\n이상하면 '광고 신청'에서 '주보 제외' 체크\n"
+        roster.notify("📢 새 광고 신청\n" + "\n".join(lines) + "\n이상하면 '광고 신청'에서 '주보 제외' 체크\n"
                         + notion.call("GET", f"/databases/{_notice_db()}").get("url", ""))
     with open(NOTICE_SEEN, "w") as f:
         f.write("\n".join(sorted(seen | {p["id"] for p in pages})) + "\n")
