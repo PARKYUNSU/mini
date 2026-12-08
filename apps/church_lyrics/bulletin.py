@@ -20,6 +20,7 @@ MARK = "[자동 주보] "
 FAR = date(9999, 12, 31)
 ORDER = ["찬양", "기도", "헌금", "나눔", "광고", "성경", "설교 제목", "설교", "설교 후 찬양", "축도"]  # HWP 왼쪽 칸 순서
 LABEL = {"설교 제목": "제목", "설교 후 찬양": "찬양"}
+SAME_AS_LAST = ("찬양", "광고", "설교", "설교 후 찬양", "축도")  # 매주 거의 같은 칸: 비어 있으면 지난 주보에서
 
 
 def _notice_db() -> str:
@@ -127,6 +128,11 @@ def _sermon_from_files(page) -> sermon.Sermon | None:
 def prefill(page, day: date) -> dict:
     """빈 칸만 채울 값. 사람이 쓴 칸은 그대로."""
     want = {}
+    last = notion.query(_bulletin_db(), {"filter": {"property": "주일 날짜", "date": {"before": day.isoformat()}},
+                                         "sorts": [{"property": "주일 날짜", "direction": "descending"}]}, limit=1)
+    for k in SAME_AS_LAST:
+        if last and special._txt(last[0], k):
+            want[k] = special._txt(last[0], k)
     teams = [special._txt(p, "팀") for p in special.rows(day)] if os.getenv("NOTION_SPECIAL_DB_ID") else []
     teams = list(dict.fromkeys(x for x in teams if x))
     if teams:
@@ -209,6 +215,9 @@ def alert_due(day: date, now: datetime | None = None) -> bool:
     return True
 
 
+GUIDE = "광고는 '광고 신청하기'에 적어 주세요. 마감까지 들어온 광고만 그 주 주보에 실리고, 늦으면 다음 주에 실립니다. 아래는 이번 주 실릴 광고입니다."
+
+
 def show_hub(hub_id, day: date) -> bool:
     """허브 특송 상자 아래에 광고 신청 링크 · 이번 주 마감 · 실릴 광고 목록. 바뀌었을 때만 다시 만듭니다."""
     ads, events = notices(day)
@@ -216,10 +225,11 @@ def show_hub(hub_id, day: date) -> bool:
     head = notion.text(f"{MARK}{day.month}/{day.day} 주보 광고 · 마감 {due.month}/{due.day}"
                        f"({'월화수목금토일'[due.weekday()]}) {due:%H:%M} · ")
     head += [{"type": "text", "text": {"content": "광고 신청하기", "link": {"url": form_url()}}}]
-    items = [f"{special._txt(p, '제목')}" for p in events + ads] or ["아직 신청 없음"]
+    items = [GUIDE] + ([f"{special._txt(p, '제목')}" for p in events + ads] or ["아직 신청 없음"])
     want = {"type": "callout", "callout": {"rich_text": head, "icon": {"emoji": "📢"}, "color": "blue_background",
-                                           "children": [{"type": "bulleted_list_item",
-                                                         "bulleted_list_item": {"rich_text": notion.text(x)}} for x in items]}}
+                                           "children": [{"type": "paragraph", "paragraph": {"rich_text": notion.text(GUIDE)}}]
+                                           + [{"type": "bulleted_list_item",
+                                               "bulleted_list_item": {"rich_text": notion.text(x)}} for x in items[1:]]}}
     blocks = notion.children(hub_id)
     old = next((b for b in blocks if b["type"] == "callout" and notion.block_text(b).startswith(MARK)), None)
     if old:

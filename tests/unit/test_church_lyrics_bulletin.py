@@ -59,3 +59,14 @@ def test_events_sorted_by_last_sunday(monkeypatch):
     old = "2026-12-01T01:00:00.000Z"
     pages = [page("25일", old, end="2026-12-20", kind="공동체 일정"), page("13일", old, end="2026-12-13", kind="공동체 일정")]
     assert [bulletin.special._txt(p, "제목") for p in bulletin.notices(SUN, pages)[1]] == ["13일", "25일"]
+
+
+def test_prefill_copies_repeating_cells_from_last_week(monkeypatch):
+    rt = lambda v: {"type": "rich_text", "rich_text": [{"plain_text": v, "text": {"content": v}}] if v else []}  # noqa: E731
+    last = {"properties": {"찬양": rt("레브워십"), "설교": rt("유성현 목사"), "기도": rt("안수진 자매"), "축도": rt("")}}
+    now = {"properties": {"찬양": rt(""), "설교": rt("손님 목사"), "자막 원고": {"files": []}}}
+    monkeypatch.setattr(bulletin.notion, "query", lambda db, body=None, limit=None: [last])
+    monkeypatch.setattr(bulletin, "_bulletin_db", lambda: "db")
+    monkeypatch.delenv("NOTION_SPECIAL_DB_ID", raising=False)
+    got = {k: v["rich_text"][0]["text"]["content"] for k, v in bulletin.prefill(now, SUN).items()}
+    assert got == {"찬양": "레브워십"}  # 기도는 매주 바뀌는 칸이라 안 가져오고, 사람이 쓴 설교는 그대로
