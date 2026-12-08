@@ -85,6 +85,17 @@ def notices(day: date, pages=None) -> tuple[list[dict], list[dict]]:
     return [p for p in on if p not in events], events
 
 
+_LABEL = re.compile(r"(?<=[^\s\-•*])\s+(?=(?:[-•*]\s*)?[가-힣A-Za-z]{1,8}\s*[:：](?!//))")
+
+
+def body_lines(text: str) -> list[str]:
+    """광고 내용 줄. 노션 폼 답칸은 엔터가 안 먹어 한 줄로 오므로(12-08), 한 줄이면 '날짜 :' · '장소 :' 같은 항목 앞에서 나눕니다."""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if len(lines) == 1:
+        lines = [x.strip().rstrip("/·,").strip() for x in _LABEL.split(lines[0]) if x.strip()]
+    return lines
+
+
 def copy_text(row, songs, ads, events) -> str:
     """HWP 주보 틀 순서의 붙여 넣기용 글."""
     t = lambda k: special._txt(row, k) if row else ""  # noqa: E731
@@ -98,7 +109,7 @@ def copy_text(row, songs, ads, events) -> str:
     out += ["", "[광고]"]
     for i, p in enumerate(ads, 1):
         out.append(f"{i}. {_title(p)}")
-        out += [ln for ln in special._txt(p, "내용").splitlines() if ln.strip()]
+        out += body_lines(special._txt(p, "내용"))
         link = special._txt(p, "링크")
         if link and link not in special._txt(p, "내용"):
             out.append(f"- 링크: {link}")

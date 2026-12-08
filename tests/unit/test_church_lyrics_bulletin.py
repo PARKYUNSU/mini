@@ -106,3 +106,13 @@ def test_qr_link_from_field_or_first_url_in_body():
     a["properties"]["링크"] = {"type": "url", "url": "https://x.y/form"}
     assert bulletin.qr_link(a) == "https://x.y/form"
     assert bulletin.qr_link(page("환영", "2026-12-01T01:00:00.000Z", body="B2 입구")) == ""
+
+
+def test_body_lines_splits_one_line_form_answer():
+    assert bulletin.body_lines("날짜 : 27년 1월 11일 장소 : 드림홀 3층 대상 : 00또래 누구나") == [
+        "날짜 : 27년 1월 11일", "장소 : 드림홀 3층", "대상 : 00또래 누구나"]
+    assert bulletin.body_lines("- 일시: 금 8시 - 장소: 벤처룸 - 신청: https://bit.ly/x") == [
+        "- 일시: 금 8시", "- 장소: 벤처룸", "- 신청: https://bit.ly/x"]
+    assert bulletin.body_lines("한 줄\n두 줄") == ["한 줄", "두 줄"]          # 줄이 있으면 그대로
+    assert bulletin.body_lines("예배 후 B2 입구에서 만나요") == ["예배 후 B2 입구에서 만나요"]
+    assert bulletin.body_lines("계좌번호: 하나 168-22 / 예금주: 교회") == ["계좌번호: 하나 168-22", "예금주: 교회"]
