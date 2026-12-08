@@ -302,7 +302,7 @@ GUIDE = "광고는 '광고 신청하기'에 적어 주세요. 마감까지 들�
 
 
 def show_hub(hub_id, day: date) -> bool:
-    """허브 특송 상자 아래에 광고 신청 링크 · 이번 주 마감 · 실릴 광고 목록. 바뀌었을 때만 다시 만듭니다."""
+    """허브에 광고 신청 링크 · 이번 주 마감 · 실릴 광고 목록(처음엔 특송 상자 아래). 바뀌었을 때만 고칩니다."""
     ads, events = notices(day)
     due = deadline(day)
     head = notion.text(f"{MARK}{day.month}/{day.day} 주보 광고 · 마감 {due.month}/{due.day}"
@@ -320,8 +320,12 @@ def show_hub(hub_id, day: date) -> bool:
         if notion.block_text(old) == special._local(head) and \
                 [notion.block_text(k) for k in notion.children(old["id"])] == items:
             return False
-        notion.call("PATCH", f"/blocks/{old['id']}", {"archived": True})
-        after = blocks[blocks.index(old) - 1]["id"] if blocks.index(old) else None
+        # 자리를 지키려고 상자는 그대로 두고 글과 안쪽만 바꿈(사람이 상자를 맨 위로 옮겨도 유지)
+        notion.call("PATCH", f"/blocks/{old['id']}", {"callout": {"rich_text": head}})
+        for k in notion.children(old["id"]):
+            notion.call("PATCH", f"/blocks/{k['id']}", {"archived": True})
+        notion.append(old["id"], want["callout"]["children"])
+        return True
     else:  # 처음 한 번: 특송 상자 뒤(없으면 마지막 [자동 일정] 표 뒤)
         marks = [i for i, b in enumerate(blocks) if b["type"] == "callout"
                  and notion.block_text(b).startswith((special.MARK, roster.MARK))]
