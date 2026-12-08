@@ -46,7 +46,8 @@ def _title(page) -> str:
 def due_text(day: date) -> str:
     """사람이 읽는 마감: '토 00:00' 은 금요일인지 토요일인지 헷갈려(12-08 회장님 질문) 1분 앞 '12/11(금) 23:59' 로."""
     d = deadline(day) - timedelta(minutes=1)
-    return f"{d.month}/{d.day}({'월화수목금토일'[d.weekday()]}) {d:%H:%M}"
+    ampm = "오전" if d.hour < 12 else "오후"
+    return f"{d.month}/{d.day}({'월화수목금토일'[d.weekday()]}) {ampm} {(d.hour - 1) % 12 + 1}:{d:%M}"
 
 
 def _d(s: str) -> date | None:

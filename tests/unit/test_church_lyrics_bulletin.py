@@ -120,4 +120,7 @@ def test_body_lines_splits_one_line_form_answer():
 
 def test_due_text_reads_friday_2359(monkeypatch):
     monkeypatch.delenv("CHURCH_BULLETIN_DEADLINE_HOURS", raising=False)
-    assert bulletin.due_text(SUN) == "12/11(금) 23:59"
+    assert bulletin.due_text(SUN) == "12/11(금) 오후 11:59"
+    monkeypatch.setenv("CHURCH_BULLETIN_DEADLINE_HOURS", "12")   # 12-08 운영 값: 토 오전 11:59 까지
+    assert bulletin.due_text(SUN) == "12/12(토) 오전 11:59"
+    assert bulletin.deadline(SUN).isoformat() == "2026-12-12T12:00:00+09:00"
