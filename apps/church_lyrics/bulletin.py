@@ -298,6 +298,7 @@ def alert_due(day: date, now: datetime | None = None) -> bool:
     return True
 
 
+EXAMPLE_TITLE = "광고 신청 작성 예시"  # 허브 아래 예시 그림 페이지(12-08). 제목으로 찾습니다
 GUIDE = "광고는 '광고 신청하기'에 적어 주세요. 마감까지 들어온 광고만 그 주 주보에 실리고, 늦으면 다음 주에 실립니다. 아래는 이번 주 실릴 광고입니다."
 
 
@@ -308,13 +309,17 @@ def show_hub(hub_id, day: date) -> bool:
     head = notion.text(f"{MARK}{day.month}/{day.day} 주보 광고 · 마감 {due.month}/{due.day}"
                        f"({'월화수목금토일'[due.weekday()]}) {due:%H:%M} · ")
     head += [{"type": "text", "text": {"content": "광고 신청하기", "link": {"url": form_url()}}}]
+    blocks = notion.children(hub_id)
+    ex = next((b["id"] for b in blocks if b["type"] == "child_page" and b["child_page"]["title"] == EXAMPLE_TITLE), "")
+    if ex:
+        head += notion.text(" · ") + [{"type": "text", "text": {"content": "작성 예시",
+                                                                 "link": {"url": f"https://www.notion.so/{ex.replace('-', '')}"}}}]
     who = lambda p: f" ({special._txt(p, '담당자')})" if special._txt(p, "담당자") else ""  # noqa: E731
     items = [GUIDE] + ([f"{_title(p)}{who(p)}" for p in events + ads] or ["아직 신청 없음"])
     want = {"type": "callout", "callout": {"rich_text": head, "icon": {"emoji": "📢"}, "color": "blue_background",
                                            "children": [{"type": "paragraph", "paragraph": {"rich_text": notion.text(GUIDE)}}]
                                            + [{"type": "bulleted_list_item",
                                                "bulleted_list_item": {"rich_text": notion.text(x)}} for x in items[1:]]}}
-    blocks = notion.children(hub_id)
     old = next((b for b in blocks if b["type"] == "callout" and notion.block_text(b).startswith(MARK)), None)
     if old:
         if notion.block_text(old) == special._local(head) and \
