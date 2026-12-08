@@ -8,6 +8,7 @@ from core.llm.qtype import _TRAIN, predict
 
 def test_flag_off_keeps_regex(monkeypatch):
     monkeypatch.delenv("RAG_QTYPE_CLF", raising=False)
+    monkeypatch.delenv("RAG_CMP_GATE_STRICT", raising=False)  # .env 를 읽은 앞 테스트가 켜 둔다(옛 게이트 확인용)
     assert gate_types("RAG 문서 청킹 전략(고정 길이, 의미 단위 등)을 비교한 연구 있어?") == ["cmp"]
 
 
