@@ -158,6 +158,9 @@ def _box(day, ads, events, text, form) -> dict:
 
 
 def form_url() -> str:
+    """공개 폼 링크(``CHURCH_NOTICE_FORM_URL``, 노션 '양식 공유'의 notion.site 주소)가 있으면 그것, 없으면 노션 안 폼 보기."""
+    if os.getenv("CHURCH_NOTICE_FORM_URL"):
+        return os.environ["CHURCH_NOTICE_FORM_URL"].strip()
     db = _notice_db()
     for v in notion.call("GET", f"/views?database_id={db}", version=roster.MD_VERSION)["results"]:
         full = notion.call("GET", f"/views/{v['id']}", version=roster.MD_VERSION)
