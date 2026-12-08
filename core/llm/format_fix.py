@@ -95,7 +95,7 @@ _TERMS = [
     (re.compile(r"(?:온톨로지\s*)?포플레이션(?:(을|이|은|과|으로)(?![가-힣]))?"),
      lambda m: "인스턴스 채우기" + _JONG_REV.get(m.group(1) or "", m.group(1) or "")),
     (re.compile(r"온톨로리|오로니톨로지"), "온톨로지"),
-    (re.compile(r"판사\s*유도"), "판정자 유도"), (re.compile(r"(?<![A-Za-z0-9-])judge-guided(?![A-Za-z0-9-])"), "판정자 유도"),
+    (re.compile(r"판사\s*(?:유도|안내)"), "판정자 유도"), (re.compile(r"(?<![A-Za-z0-9-])judge-guided(?![A-Za-z0-9-])"), "판정자 유도"),
 ]
 _ITEM = re.compile(r"^(\s*\d+\.\s+)(.*)$")
 _HANGUL = re.compile(r"[가-힣]")
