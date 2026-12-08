@@ -1,7 +1,7 @@
 """주보: 광고는 '광고 신청' 폼으로 받고 마감까지 들어온 것만 그 주 주보에, 나머지 칸은 이미 있는 자료로 채웁니다.
 
 - 광고 DB ``NOTION_NOTICE_DB_ID``: 제목 · 내용 · 종류(광고/공동체 일정) · 시작 주일 · 끝 주일 · 매주 · 순서 · 주보 제외.
-  마감(주일 0시에서 ``CHURCH_BULLETIN_DEADLINE_HOURS`` 시간 전, 기본 24 = 토요일 0시) 뒤에 들어온 신청은 다음 주로 밀립니다.
+  마감(주일 0시에서 ``CHURCH_BULLETIN_DEADLINE_HOURS`` 시간 전, 기본 24 = 금요일 23:59 까지) 뒤에 들어온 신청은 다음 주로 밀립니다.
 - 주보 DB ``NOTION_BULLETIN_DB_ID``: 주일마다 한 줄을 만들고 빈 칸만 채웁니다(사람이 쓴 칸은 덮지 않음).
   헌금 ← 특송 DB 팀 · 성경 · 설교 제목 ← '자막 원고' 칸에 올린 HWP.
 - 주보 페이지 맨 위 ``[자동 주보]`` 상자: 마감 · 건수 · HWP 칸 순서대로 붙여 넣을 복사용 글. 바뀌었을 때만 다시 만듭니다.
@@ -41,6 +41,12 @@ def deadline(day: date) -> datetime:
 def _title(page) -> str:
     """제목 칸. 폼에서 질문 이름을 바꾸면 칸 이름도 바뀌어서(12-08 '제목' → '광고 제목') 이름 대신 종류로 찾습니다."""
     return notion.page_title(page).strip()
+
+
+def due_text(day: date) -> str:
+    """사람이 읽는 마감: '토 00:00' 은 금요일인지 토요일인지 헷갈려(12-08 회장님 질문) 1분 앞 '12/11(금) 23:59' 로."""
+    d = deadline(day) - timedelta(minutes=1)
+    return f"{d.month}/{d.day}({'월화수목금토일'[d.weekday()]}) {d:%H:%M}"
 
 
 def _d(s: str) -> date | None:
@@ -172,9 +178,7 @@ def _media(p) -> bool:
 
 
 def _box(day, ads, events, text, form) -> dict:
-    due = deadline(day)
-    wd = "월화수목금토일"[due.weekday()]
-    head = notion.text(f"{MARK}광고 마감 {due.month}/{due.day}({wd}) {due:%H:%M} · 광고 {len(ads)}건 · 일정 {len(events)}건 · ")
+    head = notion.text(f"{MARK}광고 마감 {due_text(day)} · 광고 {len(ads)}건 · 일정 {len(events)}건 · ")
     head += [{"type": "text", "text": {"content": "광고 신청하기", "link": {"url": form}}}]
     kids = [{"type": "paragraph", "paragraph": {"rich_text": notion.text(
                 "아래 글을 복사해 HWP 주보 틀에 붙여 넣으세요. 광고는 '광고 신청'에서 고치면 1시간 안에 다시 만들어집니다.")}},
@@ -305,9 +309,7 @@ GUIDE = "광고는 '광고 신청하기'에 적어 주세요. 마감까지 들�
 def show_hub(hub_id, day: date) -> bool:
     """허브에 광고 신청 링크 · 이번 주 마감 · 실릴 광고 목록(처음엔 특송 상자 아래). 바뀌었을 때만 고칩니다."""
     ads, events = notices(day)
-    due = deadline(day)
-    head = notion.text(f"{MARK}{day.month}/{day.day} 주보 광고 · 마감 {due.month}/{due.day}"
-                       f"({'월화수목금토일'[due.weekday()]}) {due:%H:%M} · ")
+    head = notion.text(f"{MARK}{day.month}/{day.day} 주보 광고 · 마감 {due_text(day)} · ")
     head += [{"type": "text", "text": {"content": "광고 신청하기", "link": {"url": form_url()}}}]
     blocks = notion.children(hub_id)
     ex = next((b["id"] for b in blocks if b["type"] == "child_page" and b["child_page"]["title"] == EXAMPLE_TITLE), "")

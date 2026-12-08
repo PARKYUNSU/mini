@@ -116,3 +116,8 @@ def test_body_lines_splits_one_line_form_answer():
     assert bulletin.body_lines("한 줄\n두 줄") == ["한 줄", "두 줄"]          # 줄이 있으면 그대로
     assert bulletin.body_lines("예배 후 B2 입구에서 만나요") == ["예배 후 B2 입구에서 만나요"]
     assert bulletin.body_lines("계좌번호: 하나 168-22 / 예금주: 교회") == ["계좌번호: 하나 168-22", "예금주: 교회"]
+
+
+def test_due_text_reads_friday_2359(monkeypatch):
+    monkeypatch.delenv("CHURCH_BULLETIN_DEADLINE_HOURS", raising=False)
+    assert bulletin.due_text(SUN) == "12/11(금) 23:59"
