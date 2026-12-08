@@ -1,0 +1,236 @@
+"""주보: 광고는 '광고 신청' 폼으로 받고 마감까지 들어온 것만 그 주 주보에, 나머지 칸은 이미 있는 자료로 채웁니다.
+
+- 광고 DB ``NOTION_NOTICE_DB_ID``: 제목 · 내용 · 종류(광고/공동체 일정) · 시작 주일 · 끝 주일 · 매주 · 순서 · 주보 제외.
+  마감(주일 0시에서 ``CHURCH_BULLETIN_DEADLINE_HOURS`` 시간 전, 기본 24 = 토요일 0시) 뒤에 들어온 신청은 다음 주로 밀립니다.
+- 주보 DB ``NOTION_BULLETIN_DB_ID``: 주일마다 한 줄을 만들고 빈 칸만 채웁니다(사람이 쓴 칸은 덮지 않음).
+  헌금 ← 특송 DB 팀 · 성경 · 설교 제목 ← '자막 원고' 칸에 올린 HWP.
+- 주보 페이지 맨 위 ``[자동 주보]`` 상자: 마감 · 건수 · HWP 칸 순서대로 붙여 넣을 복사용 글. 바뀌었을 때만 다시 만듭니다.
+"""
+from __future__ import annotations
+
+import os
+import tempfile
+import urllib.request
+from datetime import date, datetime, timedelta, timezone
+
+from . import hwp, notion, roster, sermon, special
+
+KST = timezone(timedelta(hours=9))
+MARK = "[자동 주보] "
+FAR = date(9999, 12, 31)
+ORDER = ["찬양", "기도", "헌금", "나눔", "광고", "성경", "설교 제목", "설교", "설교 후 찬양", "축도"]  # HWP 왼쪽 칸 순서
+LABEL = {"설교 제목": "제목", "설교 후 찬양": "찬양"}
+
+
+def _notice_db() -> str:
+    return os.environ["NOTION_NOTICE_DB_ID"]
+
+
+def _bulletin_db() -> str:
+    return os.environ["NOTION_BULLETIN_DB_ID"]
+
+
+def deadline(day: date) -> datetime:
+    hours = float(os.getenv("CHURCH_BULLETIN_DEADLINE_HOURS") or 24)
+    return datetime(day.year, day.month, day.day, tzinfo=KST) - timedelta(hours=hours)
+
+
+def _d(s: str) -> date | None:
+    return date.fromisoformat(s) if s else None
+
+
+def _created(page) -> datetime:
+    return datetime.fromisoformat(page["created_time"].replace("Z", "+00:00")).astimezone(KST)
+
+
+def window(page) -> tuple[date, date]:
+    """이 신청이 실리는 첫 주일과 마지막 주일. 시작 주일 마감 뒤에 들어왔으면 다음 주부터."""
+    t = lambda k: special._txt(page, k)  # noqa: E731
+    created = _created(page)
+    start = _d(t("시작 주일"))
+    if not start:
+        c = created.date()
+        start = c + timedelta(days=(6 - c.weekday()) % 7)
+    while created > deadline(start):
+        start += timedelta(days=7)
+    if (page["properties"].get("매주") or {}).get("checkbox"):
+        end = FAR
+    else:
+        end = max(_d(t("끝 주일")) or start, start)
+    return start, end
+
+
+def notices(day: date, pages=None) -> tuple[list[dict], list[dict]]:
+    """(광고, 공동체 일정): 이 주일에 실을 신청. 순서 칸 → 들어온 순."""
+    if pages is None:
+        pages = notion.query(_notice_db(), {"sorts": [{"timestamp": "created_time", "direction": "ascending"}]})
+    on = []
+    for p in pages:
+        if not special._txt(p, "제목") or (p["properties"].get("주보 제외") or {}).get("checkbox"):
+            continue
+        start, end = window(p)
+        if start <= day <= end:
+            on.append(p)
+    num = lambda p: (p["properties"].get("순서") or {}).get("number")  # noqa: E731
+    on.sort(key=lambda p: (num(p) if num(p) is not None else 50, p["created_time"]))
+    events = sorted((p for p in on if special._txt(p, "종류") == "공동체 일정"), key=lambda p: window(p)[1])
+    return [p for p in on if p not in events], events
+
+
+def copy_text(row, songs, ads, events) -> str:
+    """HWP 주보 틀 순서의 붙여 넣기용 글."""
+    t = lambda k: special._txt(row, k) if row else ""  # noqa: E731
+    out = ["[예배 순서]"] + [f"{LABEL.get(k, k)}\t{t(k)}" for k in ORDER]
+    main = [s for s in songs if s.role == "찬양"]
+    after = [s for s in songs if s.role != "찬양"]
+    out += ["", "[찬양]"] + [f"{i}. {s.title}" for i, s in enumerate(main, 1)]
+    out += [f"* {s.role} – {s.title}" for s in after]
+    out += ["", "[공동체 일정]"] + [f"{special._txt(p, '제목')}" + (f" - {special._txt(p, '내용')}" if special._txt(p, "내용") else "")
+                                 for p in events]
+    out += ["", "[광고]"]
+    for i, p in enumerate(ads, 1):
+        out.append(f"{i}. {special._txt(p, '제목')}")
+        out += [ln for ln in special._txt(p, "내용").splitlines() if ln.strip()]
+    return "\n".join(out)
+
+
+# ── 주보 DB 한 줄 ───────────────────────────────────────────────────────────
+def row(day: date, sunday_page_id: str | None = None) -> dict:
+    """그 주일 주보 줄(없으면 만듦)."""
+    found = notion.query(_bulletin_db(), {"filter": {"property": "주일 날짜", "date": {"equals": day.isoformat()}}})
+    if found:
+        return found[0]
+    props = {"주보 제목": {"title": notion.text(f"{day.isoformat()} 주보")},
+             "주일 날짜": {"date": {"start": day.isoformat()}},
+             "상태": {"select": {"name": "작성중"}}}
+    if sunday_page_id:
+        props["주일 페이지"] = {"relation": [{"id": sunday_page_id}]}
+    return notion.call("POST", "/pages", {"parent": {"database_id": _bulletin_db()}, "properties": props})
+
+
+def _sermon_from_files(page) -> sermon.Sermon | None:
+    """'자막 원고' 칸의 첫 HWP(파일 앞 8바이트가 OLE 서명인 것). 노션 화면에서 올린 파일만 됩니다(API 는 .hwp 업로드 거부)."""
+    for f in (page["properties"].get("자막 원고") or {}).get("files") or []:
+        url = (f.get("file") or f.get("external") or {}).get("url")
+        if not url:
+            continue
+        data = urllib.request.urlopen(url, timeout=30).read()
+        if data[:8] != b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
+            continue
+        with tempfile.NamedTemporaryFile(suffix=".hwp") as tmp:
+            tmp.write(data)
+            tmp.flush()
+            return sermon.parse(hwp.text(tmp.name))
+    return None
+
+
+def prefill(page, day: date) -> dict:
+    """빈 칸만 채울 값. 사람이 쓴 칸은 그대로."""
+    want = {}
+    teams = [special._txt(p, "팀") for p in special.rows(day)] if os.getenv("NOTION_SPECIAL_DB_ID") else []
+    teams = list(dict.fromkeys(x for x in teams if x))
+    if teams:
+        want["헌금"] = ", ".join(teams)
+    s = _sermon_from_files(page)
+    if s and s.groups:
+        want["성경"] = sermon.ref(s.groups[0])
+    if s and s.title:
+        want["설교 제목"] = s.title
+    return {k: {"rich_text": notion.text(v)} for k, v in want.items() if not special._txt(page, k)}
+
+
+def _box(day, ads, events, text, form) -> dict:
+    due = deadline(day)
+    wd = "월화수목금토일"[due.weekday()]
+    head = notion.text(f"{MARK}광고 마감 {due.month}/{due.day}({wd}) {due:%H:%M} · 광고 {len(ads)}건 · 일정 {len(events)}건 · ")
+    head += [{"type": "text", "text": {"content": "광고 신청하기", "link": {"url": form}}}]
+    kids = [{"type": "paragraph", "paragraph": {"rich_text": notion.text(
+                "아래 글을 복사해 HWP 주보 틀에 붙여 넣으세요. 광고는 '광고 신청'에서 고치면 1시간 안에 다시 만들어집니다.")}},
+            {"type": "code", "code": {"rich_text": notion.text(text), "language": "plain text"}}]
+    return {"type": "callout", "callout": {"rich_text": head, "icon": {"emoji": "📰"},
+                                           "color": "gray_background", "children": kids}}
+
+
+def form_url() -> str:
+    db = _notice_db()
+    for v in notion.call("GET", f"/views?database_id={db}", version=roster.MD_VERSION)["results"]:
+        full = notion.call("GET", f"/views/{v['id']}", version=roster.MD_VERSION)
+        if full.get("type") == "form":
+            return full["url"]
+    return notion.call("GET", f"/databases/{db}").get("url", "")
+
+
+def sync(day: date, sunday_page_id: str | None, songs) -> bool:
+    """그 주일 주보 줄을 만들고 빈 칸을 채우고 [자동 주보] 상자를 고칩니다. 상자가 바뀌었으면 True."""
+    page = row(day, sunday_page_id)
+    fill = prefill(page, day)
+    if sunday_page_id and not (page["properties"].get("주일 페이지") or {}).get("relation"):
+        fill["주일 페이지"] = {"relation": [{"id": sunday_page_id}]}  # 수요일 주일 페이지가 생기기 전에 만든 줄
+    if fill:
+        page = notion.call("PATCH", f"/pages/{page['id']}", {"properties": fill})
+    ads, events = notices(day)
+    want = _box(day, ads, events, copy_text(page, songs, ads, events), form_url())
+    blocks = notion.children(page["id"])
+    old = next((b for b in blocks if b["type"] == "callout" and notion.block_text(b).startswith(MARK)), None)
+    if old:
+        same = notion.block_text(old) == special._local(want["callout"]["rich_text"]) and \
+            [notion.block_text(k) for k in notion.children(old["id"])] == \
+            [special._local(special.rich_of_new(k)) for k in want["callout"]["children"]]
+        if same:
+            return False
+        notion.call("PATCH", f"/blocks/{old['id']}", {"archived": True})
+    rest = [b for b in blocks if not old or b["id"] != old["id"]]
+    # API 에 '맨 앞' 삽입이 없어 첫 블록(작성 안내) 바로 뒤에 둡니다
+    notion.append(page["id"], [want], after=rest[0]["id"] if rest else None)
+    return True
+
+
+DUE_SEEN = os.path.join(os.path.dirname(__file__), "..", "..", ".cron", "church_bulletin_due.txt")
+
+
+def alert_due(day: date, now: datetime | None = None) -> bool:
+    """마감이 지나면 한 번 텔레그램: 실을 광고 목록과 마감 뒤 신청 수."""
+    now = now or datetime.now(KST)
+    if now < deadline(day):
+        return False
+    try:
+        if open(DUE_SEEN).read().strip() == day.isoformat():
+            return False
+    except FileNotFoundError:
+        pass
+    pages = notion.query(_notice_db())
+    ads, events = notices(day, pages)
+    late = [p for p in pages if special._txt(p, "제목") and _created(p) > deadline(day)]
+    roster.telegram(f"📰 {day.month}/{day.day} 주보 광고 마감\n광고 {len(ads)}건 · 일정 {len(events)}건"
+                    + "".join(f"\n- {special._txt(p, '제목')}" for p in ads)
+                    + (f"\n마감 뒤 신청 {len(late)}건은 다음 주로" if late else ""))
+    with open(DUE_SEEN, "w") as f:
+        f.write(day.isoformat())
+    return True
+
+
+def show_hub(hub_id, day: date) -> bool:
+    """허브 특송 상자 아래에 광고 신청 링크 · 이번 주 마감 · 실릴 광고 목록. 바뀌었을 때만 다시 만듭니다."""
+    ads, events = notices(day)
+    due = deadline(day)
+    head = notion.text(f"{MARK}{day.month}/{day.day} 주보 광고 · 마감 {due.month}/{due.day}"
+                       f"({'월화수목금토일'[due.weekday()]}) {due:%H:%M} · ")
+    head += [{"type": "text", "text": {"content": "광고 신청하기", "link": {"url": form_url()}}}]
+    items = [f"{special._txt(p, '제목')}" for p in events + ads] or ["아직 신청 없음"]
+    want = {"type": "callout", "callout": {"rich_text": head, "icon": {"emoji": "📢"}, "color": "blue_background",
+                                           "children": [{"type": "bulleted_list_item",
+                                                         "bulleted_list_item": {"rich_text": notion.text(x)}} for x in items]}}
+    blocks = notion.children(hub_id)
+    old = next((b for b in blocks if b["type"] == "callout" and notion.block_text(b).startswith(MARK)), None)
+    if old:
+        if notion.block_text(old) == special._local(head) and \
+                [notion.block_text(k) for k in notion.children(old["id"])] == items:
+            return False
+        notion.call("PATCH", f"/blocks/{old['id']}", {"archived": True})
+        after = blocks[blocks.index(old) - 1]["id"] if blocks.index(old) else None
+    else:  # 처음 한 번: 특송 상자 뒤(없으면 마지막 [자동 일정] 표 뒤)
+        marks = [i for i, b in enumerate(blocks) if b["type"] == "callout"
+                 and notion.block_text(b).startswith((special.MARK, roster.MARK))]
+        after = blocks[marks[-1]]["id"] if marks else None
+    notion.append(hub_id, [want], after=after)
+    return True

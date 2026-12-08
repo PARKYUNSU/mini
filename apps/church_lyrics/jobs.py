@@ -6,6 +6,7 @@
   python -m apps.church_lyrics pp-sync             # 교회 ProPresenter 찬양 라이브러리 사본 받기(GET 만)
   python -m apps.church_lyrics roster-open         # 마지막 주일: 다음 달 '사역 일정' 줄 만들고 알림
   python -m apps.church_lyrics roster-make [--month YYYY-MM] [--dry-run]  # 그 주 목요일: 빈 자리 배정
+  python -m apps.church_lyrics bulletin           # 주보: 광고 신청(마감까지) · 빈 칸 채우기 · 복사용 글 (매시 harvest 에 포함)
   python -m apps.church_lyrics sermon 본문_자막.hwp [--preacher 이름]  # 설교 본문 자막 슬라이드 글자 출력
 
 종료 코드: 0 정상 · 1 주일 페이지/'02 찬양' 제목 없음 · 2 콘티가 아직 비어 있음(스케줄러가 2시간 뒤 재시도)
@@ -17,7 +18,7 @@ import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import special, compare, hwp, notion, propresenter, roster, sermon, setlist, sources
+from . import bulletin, special, compare, hwp, notion, propresenter, roster, sermon, setlist, sources
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 KST = timezone(timedelta(hours=9))
@@ -319,8 +320,32 @@ def harvest_job() -> int:
     index = lyrics_index()
     pages = recent_pages()
     print("저장:", sum(harvest(p["id"], index) for p in pages), "곡")
+    rc = 0
     if os.getenv("NOTION_ROSTER_DB_ID"):  # 사역 일정 → 허브 표 · 주일 페이지 표와 담당 칸
-        return show_roster(pages)
+        rc = show_roster(pages)
+    return bulletin_job(pages) or rc
+
+
+def bulletin_job(pages=None) -> int:
+    """다가오는 주일 주보 줄 · [자동 주보] 상자 · 허브 광고 상자 · 마감 알림."""
+    if not (os.getenv("NOTION_BULLETIN_DB_ID") and os.getenv("NOTION_NOTICE_DB_ID")):
+        return 0
+    day_s = target_sunday()
+    page = next((p for p in (pages or recent_pages()) if sunday_of(p) == day_s), None)
+    songs = []
+    try:
+        if page:
+            section, _ = section_of(notion.children(page["id"]))
+            songs = setlist.parse(to_items(section)) if section is not None else []
+        day = datetime.fromisoformat(day_s).date()
+        if bulletin.sync(day, page and page["id"], songs):
+            print("주보 반영:", day_s)
+        hub = notion.call("GET", f"/databases/{_env('NOTION_SUNDAY_DB_ID')}")["parent"]["page_id"]
+        bulletin.show_hub(hub, day)
+        bulletin.alert_due(day)
+    except notion.NotionError as e:
+        print("주보 실패:", str(e)[:200])
+        return 1
     return 0
 
 
@@ -466,10 +491,13 @@ def main(argv=None) -> int:
     p = sub.add_parser("lyrics")
     p.add_argument("--date", help="YYYY-MM-DD (기본: 다가오는 주일)")
     p.add_argument("--dry-run", action="store_true", help="노션에 쓰지 않고 결과만 출력")
+    sub.add_parser("bulletin", help="다가오는 주일 주보 줄 · 복사용 글 · 허브 광고 상자")
     p = sub.add_parser("sermon", help="설교 본문 자막 원고(HWP) → 슬라이드 글자 출력")
     p.add_argument("file")
     p.add_argument("--preacher", default="", help="설교 표지에 넣을 설교자")
     args = parser.parse_args(argv)
+    if args.cmd == "bulletin":
+        return bulletin_job()
     if args.cmd == "sermon":
         return sermon_job(args.file, args.preacher)
     if args.cmd == "rename":

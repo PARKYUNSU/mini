@@ -25,7 +25,7 @@
 | **방송팀 사역 일정** | **일 15:00 · 수 20:00 · 목 09:00** | `NOTION_ROSTER_DB_ID` 있음 · 마지막 주일 다음 주만 | `roster-open`(다음 달 줄 + 단톡 붙여 넣을 공지) · `roster-remind`(마감 전날 리마인드) · `roster-make`(빈 자리 배정 + 단톡 글), 담당은 매시 `harvest` 때 주일 페이지로 | 노션 '사역 일정' DB |
 | **사역 일정 표 갱신** | **2분마다** | `NOTION_ROSTER_DB_ID` 있음 | `roster-sync`: DB 마지막 수정 시각이 바뀌었을 때만 허브 · 주일 페이지 표 다시 그림(안 바뀌면 로그 없음), 불가인데 배정 · 같은 날 두 칸은 표에 빨간 ⚠️ + 텔레그램 한 번 | `.cron/church_roster_stamp.txt` |
 | **주일 찬양 가사 게시** | **토 09:00** (콘티 없으면 **토 11~21시 2시간마다 · 주일 07:00** 재시도) | 동일 | `python -m apps.church_lyrics lyrics` (스레드) | 동일. 종료 코드 2 = 콘티 없음 → `.cron/church_lyrics_pending_*.marker` |
-| **주일 찬양 가사 DB 저장** | **매시 10분** | 동일 | `python -m apps.church_lyrics harvest` (스레드) | 동일. '확인 완료' 체크된 콜아웃의 가사를 찬양 가사 DB로 |
+| **주일 찬양 가사 DB 저장** | **매시 10분** | 동일 | `python -m apps.church_lyrics harvest` (스레드) | 동일. '확인 완료' 체크된 콜아웃의 가사를 찬양 가사 DB로 · 이어서 주보(`bulletin`: 다가오는 주일 주보 줄 · 빈 칸 채우기 · 복사용 글 · 허브 광고 상자 · 마감 지나면 텔레그램 한 번) |
 
 08:00 심사 전에 **07:30 morning_scraper**가 직전에 돌도록 두 작업 모두 같은 마스터 스위치로 묶였습니다. arXiv 일일 수집은 기본 **새벽 01:00**입니다. 시스템 **crontab에 동일 명령이 있으면 중복 실행**되므로 제거하세요.
 

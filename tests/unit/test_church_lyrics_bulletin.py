@@ -1,0 +1,61 @@
+from datetime import date, datetime
+
+import pytest
+
+from apps.church_lyrics import bulletin
+from apps.church_lyrics.setlist import Song
+
+pytestmark = pytest.mark.unit
+SUN = date(2026, 12, 13)
+
+
+def page(title, created, start=None, end=None, kind="광고", weekly=False, order=None, body="", off=False):
+    rt = lambda s: {"type": "rich_text", "rich_text": [{"plain_text": s, "text": {"content": s}}] if s else []}  # noqa: E731
+    dt = lambda s: {"type": "date", "date": {"start": s} if s else None}  # noqa: E731
+    return {"created_time": created, "properties": {
+        "제목": {"type": "title", "title": [{"plain_text": title, "text": {"content": title}}]},
+        "내용": rt(body), "종류": {"type": "select", "select": {"name": kind}},
+        "시작 주일": dt(start), "끝 주일": dt(end), "매주": {"type": "checkbox", "checkbox": weekly},
+        "순서": {"type": "number", "number": order}, "주보 제외": {"type": "checkbox", "checkbox": off}}}
+
+
+def test_deadline_default_is_saturday_midnight(monkeypatch):
+    monkeypatch.delenv("CHURCH_BULLETIN_DEADLINE_HOURS", raising=False)
+    assert bulletin.deadline(SUN).isoformat() == "2026-12-12T00:00:00+09:00"
+
+
+def test_window_pushes_late_requests_to_next_week(monkeypatch):
+    monkeypatch.delenv("CHURCH_BULLETIN_DEADLINE_HOURS", raising=False)
+    # 금 23:00(KST) 신청 → 이번 주, 토 01:00(KST) 신청 → 다음 주
+    assert bulletin.window(page("a", "2026-12-11T14:00:00.000Z", "2026-12-13"))[0] == SUN
+    assert bulletin.window(page("b", "2026-12-11T16:00:00.000Z", "2026-12-13"))[0] == date(2026, 12, 20)
+    # 시작 주일 없으면 다음 주일, 끝 없으면 한 주, 매주면 끝없음
+    assert bulletin.window(page("c", "2026-12-08T01:00:00.000Z")) == (SUN, SUN)
+    assert bulletin.window(page("d", "2026-12-01T01:00:00.000Z", weekly=True))[1] == bulletin.FAR
+
+
+def test_notices_order_split_and_exclude(monkeypatch):
+    monkeypatch.delenv("CHURCH_BULLETIN_DEADLINE_HOURS", raising=False)
+    old = "2026-12-01T01:00:00.000Z"
+    pages = [page("헌금", old, weekly=True, order=99), page("새 광고", "2026-12-08T01:00:00.000Z"),
+             page("환영", old, weekly=True, order=1), page("지난 광고", old, "2026-12-06"),
+             page("뺀 광고", old, weekly=True, off=True), page("12월 20일 연합예배", old, end="2026-12-20", kind="공동체 일정")]
+    ads, events = bulletin.notices(SUN, pages)
+    assert [bulletin.special._txt(p, "제목") for p in ads] == ["환영", "새 광고", "헌금"]
+    assert [bulletin.special._txt(p, "제목") for p in events] == ["12월 20일 연합예배"]
+
+
+def test_copy_text_follows_hwp_order():
+    ads = [page("엎드림 기도회", "2026-12-01T01:00:00.000Z", body="- 일시: 금 8시 30분\n- 장소: 벤처룸")]
+    songs = [Song("예수 우리 왕이여"), Song("낮은 곳으로", role="설교 후 찬양")]
+    text = bulletin.copy_text(None, songs, ads, [])
+    assert "[예배 순서]\n찬양\t\n기도\t" in text
+    assert "1. 예수 우리 왕이여\n* 설교 후 찬양 – 낮은 곳으로" in text
+    assert text.endswith("[광고]\n1. 엎드림 기도회\n- 일시: 금 8시 30분\n- 장소: 벤처룸")
+
+
+def test_events_sorted_by_last_sunday(monkeypatch):
+    monkeypatch.delenv("CHURCH_BULLETIN_DEADLINE_HOURS", raising=False)
+    old = "2026-12-01T01:00:00.000Z"
+    pages = [page("25일", old, end="2026-12-20", kind="공동체 일정"), page("13일", old, end="2026-12-13", kind="공동체 일정")]
+    assert [bulletin.special._txt(p, "제목") for p in bulletin.notices(SUN, pages)[1]] == ["13일", "25일"]
