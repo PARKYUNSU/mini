@@ -156,3 +156,33 @@ def test_rec_sentences_flat_advice():  # 조건 없는 단정 권고도 검사 (
     assert not cg.rec_sentences("이 연구는 권장 사항 목록을 정리했다.")
     assert cg._rec_old("만약 비용이 중요하다면 X 를 선택하는 것이 좋습니다.", False)
     assert not cg._rec_old(s, False)  # flat 으로만 잡힘 → 주간 집계 'flat'
+
+
+def test_strip_rec():  # 일반 결론 재검사 · '없음' 경로 지우기 (12-09 job 172 · 173)
+    ans = ANS.replace("구체적인 수치는 문서에 명시되어 있지 않습니다.", "블로킹에는 크로스-인코더를 선택하는 것이 권장됩니다.")
+    out, info = cg.strip_rec(ans, wide=False)
+    assert "권장됩니다" not in out and "LinearRAG를 고려" not in out and "두 연구가 있다" in out
+    assert len(info["지움"]) == 2 and not info.get("고정") and out.count("📎") == 1
+    out, info = cg.strip_rec(ans.replace("두 연구가 있다[2510.10114v4].", "두 연구가 있다."), wide=False)
+    assert info.get("고정") and cg.NO_REC_BASIS in out  # 남은 결론에 인용 0 → 고정 문장
+    assert cg.strip_rec(ANS.replace("성능 향상이 우선인 경우 LinearRAG를 고려하는 것이 적절하다.", ""), False)[1] == {"지움": []}
+
+
+def test_ground_conclusion_paths(monkeypatch):
+    class Fake:
+        def __init__(self, **kw):
+            pass
+
+        def invoke(self, msgs):
+            return type("R", (), {"content": "문장: 1\n후보: LinearRAG\n판정: 근거 없음"})()
+
+    import langchain_ollama
+    import core.llm.conclusion_rewrite as cr
+    monkeypatch.setattr(langchain_ollama, "ChatOllama", Fake)
+    gen = ANS.split("<b>결론</b>")[0] + "<b>결론</b>\n두 연구가 있다[2510.10114v4]. 따라서 LinearRAG를 선택하는 것이 권장됩니다.\n"
+    monkeypatch.setattr(cr, "rewrite_conclusion", lambda *a, **k: (gen, "바꿈"))
+    out, info = cg.ground_conclusion(ANS, "q 추천해줘", "q", "", {}, "m")
+    assert info["되돌림"] == "일반 결론" and "권장됩니다" not in out and "두 연구가 있다" in out and out.count("📎") == 1
+    assert info["검사 전"].startswith("두 연구가 있다") and info["짝"] == ["LinearRAG:X"]
+    out, info = cg.ground_conclusion(ANS, "q 추천해줘", "q", "", {}, "m", keep_nodoc=True)  # 다시 쓰기 없이 지우기만
+    assert "LinearRAG를 고려" not in out and "되돌림" not in info and "num" not in info

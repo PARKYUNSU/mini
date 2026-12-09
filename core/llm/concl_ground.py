@@ -17,7 +17,7 @@ from core.llm.metric_check import _SCORE
 
 __all__ = [
     "concl_ground_active", "asks_number", "GROUND_RULE", "NUM_RULE", "body_number_sentences",
-    "rec_sentences", "ground_model_kw", "ground_prompt", "parse_verdicts", "parse_pairs", "cite_conclusion", "restore_cited_conclusion", "drop_ungrounded", "ensure_number", "NO_REC_BASIS", "split_ext", "replace_concl_keep_ext",
+    "rec_sentences", "ground_model_kw", "ground_prompt", "parse_verdicts", "parse_pairs", "cite_conclusion", "restore_cited_conclusion", "drop_ungrounded", "ensure_number", "NO_REC_BASIS", "split_ext", "replace_concl_keep_ext", "strip_rec", "ground_conclusion",
 ]
 
 GROUND_RULE = ("- '…이면 · …경우 · …때 X' 처럼 상황과 후보를 짝지을 때, 그 상황(대상 · 조건 · 목적)은 X 논문 문장에 적힌 것만 쓴다. "
@@ -207,7 +207,8 @@ def drop_ungrounded(answer: str, question: str, model_kw: dict) -> tuple[str, di
                 trimmed[sent] = t
                 continue
         bad.append(sent)
-    info = {"권고": len(sents), "flat": nflat, "버림": bad, "짝 뺌": list(trimmed.values()), "raw": raw[:600]}
+    info = {"권고": len(sents), "flat": nflat, "버림": bad, "짝 뺌": list(trimmed.values()), "raw": raw[:600],
+            "검사 전": p[3].strip(), "짝": [" · ".join(f"{c}:{'O' if ok else 'X'}" for c, ok in ps) for ps in pairs]}
     flat = [ok for ps in pairs for _, ok in ps]
     if flat and not any(flat):  # 권고 짝이 전부 근거 없음 — 지우지 않고 알린다(일반 결론으로 다시 쓰기는 호출한 쪽)
         return answer, {**info, "버림": [], "짝 뺌": [], "전부 근거 없음": True}
@@ -324,3 +325,50 @@ def replace_concl_keep_ext(answer: str, text: str) -> str:
     body, ext = split_ext(answer)
     c = _find("결론", body)
     return (body[:c.end()] + "\n" + text.strip() + "\n" + ext) if c else answer
+
+
+def _join(p, concl: str) -> str:
+    return p[0] + p[1] + p[2] + "\n" + concl + ("\n\n" + p[4].lstrip() if p[4] else "\n")
+
+
+def strip_rec(answer: str, wide: bool) -> tuple[str, dict]:
+    """짝이 전부 근거 없음으로 판정된 뒤 남은 권고 꼴 문장을 27B 없이 지운다. 결론이 비거나 인용이 0 이면 NO_REC_BASIS."""
+    p = _split(answer)
+    sents = rec_sentences(p[3], wide=wide) if p else []
+    if not sents:
+        return answer, {"지움": []}
+    concl = p[3]
+    for s in sents:
+        concl = concl.replace(s, "", 1)
+    concl = re.sub(r"[ \t]{2,}", " ", re.sub(r"\n\s*(?:[•\-*]\s*)?\n", "\n", concl)).strip()
+    if not re.search(r"[가-힣A-Za-z]{2}", concl) or _cite_count(concl) == 0:
+        return replace_concl_keep_ext(answer, NO_REC_BASIS), {"지움": sents, "고정": True}
+    return _join(p, concl), {"지움": sents}
+
+
+def ground_conclusion(answer: str, question: str, rewrite_q: str, rag_context: str, doc_ids: dict, model: str,
+                      keep_nodoc: bool = False) -> tuple[str, dict]:
+    """RAG_CONCL_GROUND 단계. ``(답, trace 칸)``.
+
+    keep_nodoc('없음' 결론 유지): 다시 쓰기 없이 짝 검사 · 짝 지우기만, 전부 근거 없으면 권고 문장을 지운다(12-09 job 173).
+    그 밖: 전부 근거 없으면 일반 결론 v2 로 다시 쓰고, 그 결과에 남은 권고 꼴도 지운다(12-09 job 172).
+    """
+    from core.llm.conclusion_rewrite import rewrite_conclusion
+    from core.llm.doc_judge import is_recommend
+
+    answer, cg = drop_ungrounded(answer, question, ground_model_kw())
+    if cg.get("전부 근거 없음"):
+        if not keep_nodoc:
+            body, ext = split_ext(answer)
+            gen, gst = rewrite_conclusion(body, rewrite_q, rag_context, doc_ids, model, rec=False)
+            if gst == "바꿈":
+                answer, cg["되돌림"] = gen.rstrip() + "\n" + ext, "일반 결론"
+            else:
+                answer, cg["되돌림"] = replace_concl_keep_ext(answer, NO_REC_BASIS), f"고정 문장({gst})"
+        if not str(cg.get("되돌림", "")).startswith("고정"):
+            answer, cg["재검사"] = strip_rec(answer, is_recommend(question))
+            if cg["재검사"].get("고정"):
+                cg["되돌림"] = "고정 문장(재검사)"
+    if not keep_nodoc:  # '없음' 결론에는 숫자를 붙이지 않는다(12-09 전과 같게)
+        answer, cg["num"] = ensure_number(answer, question)
+    return answer, cg
