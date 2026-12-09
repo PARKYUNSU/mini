@@ -90,15 +90,10 @@ from core.llm.agent_llm import (
 from core.collapse_llm_repetition import sanitize_llm_news_like_blob
 from core.llm.conclusion_rewrite import brief_findings, mark_combo_claims, rewrite_conclusion
 from core.llm.concl_ground import (
-    NO_REC_BASIS,
     cite_conclusion,
     concl_ground_active,
-    drop_ungrounded,
-    ensure_number,
-    ground_model_kw,
-    replace_concl_keep_ext,
+    ground_conclusion,
     restore_cited_conclusion,
-    split_ext,
 )
 from core.llm.item_rewrite import rewrite_items
 from core.llm.metric_check import drop_bare_scores, metric_check_active, metric_check_mode
@@ -1934,17 +1929,10 @@ def direct_answer_node(state: AgentState, *, config: RunnableConfig) -> dict:
                 if _cd:
                     rag_trace.mark(chat_id, "concl_body", dropped=len(_cd))
             _cg = {}
-            if concl_ground_active() and not _keep_nodoc:  # 권고 문장 근거 · 수치 질문 숫자 (12-02 held-out 수정 1)
-                answer, _cg = drop_ungrounded(answer, user_request, ground_model_kw())
-                if _cg.get("전부 근거 없음"):  # 추천형 결론을 버리고 추천 규칙 없이 일반 결론 v2 로 → 탈락하면 고정 문장 (12-02 P01)
-                    _body, _ext_tail = split_ext(answer)
-                    _gen, _gst = rewrite_conclusion(_body, _rewrite_q, rag_context, _doc_ids, RAG_ANSWER_MODEL, rec=False)
-                    if _gst == "바꿈":
-                        answer, _cg["되돌림"] = _gen.rstrip() + "\n" + _ext_tail, "일반 결론"
-                    else:
-                        answer, _cg["되돌림"] = replace_concl_keep_ext(answer, NO_REC_BASIS), f"고정 문장({_gst})"
-                answer, _cgn = ensure_number(answer, user_request)
-                rag_trace.mark(chat_id, "concl_ground", **{k: v for k, v in _cg.items() if k != "raw"}, num=_cgn)
+            # '없음' 판정은 결론 다시 쓰기 없이 추천 질문의 권고 짝만 검사한다 (12-09 job 173)
+            if concl_ground_active() and (not _keep_nodoc or is_recommend(user_request)):  # 권고 문장 근거 · 수치 질문 숫자 (12-02 held-out 수정 1)
+                answer, _cg = ground_conclusion(answer, user_request, _rewrite_q, rag_context, _doc_ids, RAG_ANSWER_MODEL, _keep_nodoc)
+                rag_trace.mark(chat_id, "concl_ground", **{k: v for k, v in _cg.items() if k != "raw"})
             if concl_ground_active() and not str(_cg.get("되돌림", "")).startswith("고정"):  # '없음' 결론도 — 본론 인용 2+ 인데 결론 인용 0 → 다시 쓰기 전 결론 · 줄머리표 후보마다 [ID] (12-02 P01 · P05)
                 _rw_on = os.getenv("RAG_CONCLUSION_REWRITE", "0").strip() == "1" and not _keep_nodoc
                 answer, _cgr = restore_cited_conclusion(answer, _before if _rw_on else "")
