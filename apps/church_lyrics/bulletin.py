@@ -325,7 +325,8 @@ def show_hub(hub_id, day: date) -> bool:
                                                "bulleted_list_item": {"rich_text": notion.text(x)}} for x in items[1:]]}}
     old = next((b for b in blocks if b["type"] == "callout" and notion.block_text(b).startswith(MARK)), None)
     if old:
-        if notion.block_text(old) == special._local(head) and \
+        links = lambda rt: [(t.get("text") or {}).get("link") for t in rt]  # noqa: E731  링크만 바뀐 것도 고침(짧은 주소 12-09)
+        if notion.block_text(old) == special._local(head) and links(old["callout"]["rich_text"]) == links(head) and \
                 [notion.block_text(k) for k in notion.children(old["id"])] == items:
             return False
         # 자리를 지키려고 상자는 그대로 두고 글과 안쪽만 바꿈(사람이 상자를 맨 위로 옮겨도 유지)
