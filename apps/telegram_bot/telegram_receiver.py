@@ -60,6 +60,18 @@ from apps.telegram_bot import answer_feedback, rag_engine
 from apps.telegram_bot.paper_list_light import list_stored_papers_text as papers_list_stdlib
 
 
+def _call_with_retry(fn, waits=(2, 4, 8), sleep=time.sleep):
+    """``fn()`` 이 실패하면 ``waits`` 초 간격으로 다시 부른다(마지막 실패는 그대로 올린다).
+    12-09 17:29 재시작 때 delete_webhook 이 TLS 연결 재설정 한 번으로 receiver 를 죽였다(launchd KeepAlive 꺼짐)."""
+    for w in waits:
+        try:
+            return fn()
+        except Exception as e:  # noqa: BLE001 — 네트워크 오류 종류가 여럿이다
+            print(f"[receiver] 시작 요청 실패, {w}s 뒤 다시: {type(e).__name__}: {str(e)[:120]}", flush=True)
+            sleep(w)
+    return fn()
+
+
 def _acquire_receiver_lock():
     if sys.platform == "win32":
         return None
@@ -559,7 +571,7 @@ def main() -> None:
                 print(f"[answer_feedback] reaction {e}", flush=True)
 
     print("📡 telegram_receiver 시작 (infinity_polling)", flush=True)
-    bot.delete_webhook(drop_pending_updates=True)
+    _call_with_retry(lambda: bot.delete_webhook(drop_pending_updates=True))
     # 이모지 반응(message_reaction)은 allowed_updates 에 넣어야 온다
     bot.infinity_polling(allowed_updates=telebot.util.update_types)
 
