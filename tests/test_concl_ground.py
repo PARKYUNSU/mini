@@ -165,6 +165,8 @@ def test_strip_rec():  # 일반 결론 재검사 · '없음' 경로 지우기 (1
     assert len(info["지움"]) == 2 and not info.get("고정") and out.count("📎") == 1
     out, info = cg.strip_rec(ans.replace("두 연구가 있다[2510.10114v4].", "두 연구가 있다."), wide=False)
     assert info.get("고정") and cg.NO_REC_BASIS in out  # 남은 결론에 인용 0 → 고정 문장
+    out, info = cg.strip_rec(ans.replace("두 연구가 있다[2510.10114v4].", "두 연구가 있다."), wide=False, need_cite=False)
+    assert not info.get("고정") and "두 연구가 있다." in out  # '없음' 경로: 비었을 때만 고정
     assert cg.strip_rec(ANS.replace("성능 향상이 우선인 경우 LinearRAG를 고려하는 것이 적절하다.", ""), False)[1] == {"지움": []}
 
 

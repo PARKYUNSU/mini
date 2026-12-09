@@ -331,8 +331,9 @@ def _join(p, concl: str) -> str:
     return p[0] + p[1] + p[2] + "\n" + concl + ("\n\n" + p[4].lstrip() if p[4] else "\n")
 
 
-def strip_rec(answer: str, wide: bool) -> tuple[str, dict]:
-    """짝이 전부 근거 없음으로 판정된 뒤 남은 권고 꼴 문장을 27B 없이 지운다. 결론이 비거나 인용이 0 이면 NO_REC_BASIS."""
+def strip_rec(answer: str, wide: bool, need_cite: bool = True) -> tuple[str, dict]:
+    """짝이 전부 근거 없음으로 판정된 뒤 남은 권고 꼴 문장을 27B 없이 지운다. 결론이 비거나 (need_cite 면) 인용이 0 이면 NO_REC_BASIS.
+    '없음' 결론은 검사 때 인용이 없다(뒤의 concl_cite 가 붙임) — 비었을 때만 고정 (12-09 J173)."""
     p = _split(answer)
     sents = rec_sentences(p[3], wide=wide) if p else []
     if not sents:
@@ -341,7 +342,7 @@ def strip_rec(answer: str, wide: bool) -> tuple[str, dict]:
     for s in sents:
         concl = concl.replace(s, "", 1)
     concl = re.sub(r"[ \t]{2,}", " ", re.sub(r"\n\s*(?:[•\-*]\s*)?\n", "\n", concl)).strip()
-    if not re.search(r"[가-힣A-Za-z]{2}", concl) or _cite_count(concl) == 0:
+    if not re.search(r"[가-힣A-Za-z]{2}", concl) or (need_cite and _cite_count(concl) == 0):
         return replace_concl_keep_ext(answer, NO_REC_BASIS), {"지움": sents, "고정": True}
     return _join(p, concl), {"지움": sents}
 
@@ -366,7 +367,7 @@ def ground_conclusion(answer: str, question: str, rewrite_q: str, rag_context: s
             else:
                 answer, cg["되돌림"] = replace_concl_keep_ext(answer, NO_REC_BASIS), f"고정 문장({gst})"
         if not str(cg.get("되돌림", "")).startswith("고정"):
-            answer, cg["재검사"] = strip_rec(answer, is_recommend(question))
+            answer, cg["재검사"] = strip_rec(answer, is_recommend(question), need_cite=not keep_nodoc)
             if cg["재검사"].get("고정"):
                 cg["되돌림"] = "고정 문장(재검사)"
     if not keep_nodoc:  # '없음' 결론에는 숫자를 붙이지 않는다(12-09 전과 같게)
