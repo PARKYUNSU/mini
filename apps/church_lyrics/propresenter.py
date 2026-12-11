@@ -12,6 +12,7 @@ import json
 import os
 import re
 import unicodedata
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -45,7 +46,13 @@ def sync() -> int:
     lib = next(x for x in _get("/v1/libraries") if _nfc(x.get("name")) == want)
     songs = []
     for item in _get(f"/v1/library/{lib['uuid']}").get("items", []):
-        pres = _get(f"/v1/presentation/{item['uuid']}").get("presentation", {})
+        try:
+            pres = _get(f"/v1/presentation/{item['uuid']}").get("presentation", {})
+        except urllib.error.HTTPError as e:  # 목록엔 있는데 파일이 없는 곡(12-12, 404) 하나로 전체가 멈추지 않게
+            if e.code != 404:
+                raise
+            print("ProPresenter 404 건너뜀:", _nfc(item.get("name")))
+            continue
         lines = [_nfc(ln).strip() for g in pres.get("groups", []) for s in g.get("slides", [])
                  for ln in (s.get("text") or "").splitlines() if ln.strip()]
         if lines:
