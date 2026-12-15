@@ -1,0 +1,118 @@
+// 휴대폰 화면용 목록(유튜브 채널 꼴)을 Framer 코드 파일 'DreamFeed.tsx' 로 만듭니다.
+// 글 목록은 'Posts' 모음에서 읽어 코드 안에 넣습니다 → 글을 넣거나 고칠 때마다 다시 만들어야 합니다(push.mjs 가 부름).
+// 따로 실행: node --env-file=../../../.env feed.mjs
+import { connect } from "framer-api"
+import { fileURLToPath } from "node:url"
+
+export const FEED_FILE = "DreamFeed.tsx"
+
+export async function syncFeed(framer, col) {
+  const fields = Object.fromEntries((await col.getFields()).map(f => [f.name, f.id]))
+  const v = (i, f) => i.fieldData[fields[f]]?.value
+  const posts = (await col.getItems()).map(i => ({
+    slug: i.slug,
+    title: v(i, "Title") ?? i.slug,
+    desc: v(i, "Description") ?? "",
+    kind: v(i, "Category") === "나눔지" ? "나눔지" : "주보",
+    date: String(v(i, "Published On") ?? "").slice(0, 10),
+    img: v(i, "Image")?.url ?? "",
+  })).sort((a, b) => b.date.localeCompare(a.date))
+  const code = SOURCE.replace("__POSTS__", JSON.stringify(posts))
+  const old = (await framer.getCodeFiles()).find(f => f.name === FEED_FILE)
+  const file = old ? await old.setFileContent(code) : await framer.createCodeFile(FEED_FILE, code)
+  return { file, count: posts.length }
+}
+
+const SOURCE = String.raw`// 자동 생성: apps/church_lyrics/framer/feed.mjs — 여기서 고치지 말 것
+import * as React from "react"
+
+const POSTS: { slug: string; title: string; desc: string; kind: string; date: string; img: string }[] = __POSTS__
+
+const CSS = ${"`"}
+.df{--bg:#fff;--ink:#0f0f0f;--sub:#606060;--chip:#f2f2f2;--line:#e5e5e5;--red:#e5483b;
+ width:100%;color:var(--ink);font-family:"Noto Sans KR",system-ui,sans-serif;background:var(--bg);border-radius:24px;overflow:hidden;padding-bottom:24px}
+@media (prefers-color-scheme: dark){.df{--bg:#0f0f0f;--ink:#f1f1f1;--sub:#aaa;--chip:#272727;--line:#303030}}
+.df *{box-sizing:border-box}.df a{color:inherit;text-decoration:none}
+.df .ch{display:flex;align-items:center;gap:12px;padding:16px 14px 6px}
+.df .av{flex:none;width:36px;height:36px;border-radius:50%;background:var(--red);color:#fff;display:grid;place-items:center;font-weight:700;font-size:15px}
+.df .ch .av{width:48px;height:48px;font-size:19px}
+.df .ch b{font-size:18px;display:block;color:var(--ink)}.df .ch span{font-size:13px;color:var(--sub)}
+.df .tabs{display:flex;border-bottom:1px solid var(--line);margin-top:6px}
+.df .tabs button{flex:1;height:46px;font:500 16px/1 inherit;font-family:inherit;color:var(--sub);background:none;border:0;border-bottom:3px solid transparent;cursor:pointer}
+.df .tabs button[aria-pressed=true]{color:var(--ink);border-color:var(--ink)}
+.df .th{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;background:#202124}
+.df .tile{aspect-ratio:16/9;display:flex;align-items:flex-end;padding:12px;background:#2f4a22;color:#f4efe6;font-weight:700;font-size:15px;line-height:1.3}
+.df .meta{display:flex;gap:12px;padding:12px 14px 4px}
+.df h3{margin:0;font-size:16px;font-weight:500;line-height:1.35}
+.df p{margin:3px 0 0;font-size:13px;color:var(--sub)}
+.df .sec{display:flex;align-items:center;gap:6px;margin:24px 14px 10px;font-size:20px;font-weight:700;background:none;border:0;color:var(--ink);font-family:inherit;padding:0;cursor:pointer}
+.df .sec::after{content:"›";font-size:26px;font-weight:400;line-height:1}
+.df .rows{display:grid;gap:14px;padding-top:12px}.df .sec+.rows{padding-top:0}
+.df .row{display:flex;gap:12px;padding:0 14px}
+.df .row .pic{flex:none;width:45%}.df .row .th,.df .row .tile{border-radius:10px}
+.df .empty{padding:24px 14px;color:var(--sub)}
+${"`"}
+
+const TABS: [string, string][] = [["home", "홈"], ["jubo", "주보"], ["share", "나눔지"]]
+const fmt = (d: string) => (d ? d.slice(0, 4) + ". " + Number(d.slice(5, 7)) + ". " + Number(d.slice(8, 10)) + "." : "")
+
+function Pic({ p }: { p: (typeof POSTS)[number] }) {
+  return p.img ? <img className="th" src={p.img} alt="" /> : <div className="tile">{p.title}</div>
+}
+
+/**
+ * @framerSupportedLayoutWidth any-prefer-fixed
+ * @framerSupportedLayoutHeight auto
+ */
+export default function DreamFeed() {
+  const [tab, setTab] = React.useState("home")
+  React.useEffect(() => {
+    const t = new URLSearchParams(window.location.search).get("tab")
+    if (t && TABS.some(([k]) => k === t)) setTab(t)
+  }, [])
+  const go = (t: string) => {
+    setTab(t)
+    try { history.replaceState(null, "", t === "home" ? location.pathname : "?tab=" + t) } catch {}
+    window.scrollTo({ top: 0 })
+  }
+  const of = (k: string) => POSTS.filter((p) => p.kind === k)
+  const row = (p: (typeof POSTS)[number]) => (
+    <a className="row" key={p.slug} href={"/posts/" + p.slug}>
+      <span className="pic"><Pic p={p} /></span>
+      <span><h3>{p.title}</h3><p>{p.kind} · {fmt(p.date)}</p></span>
+    </a>
+  )
+  const list = (k: string) => { const l = of(k); return l.length ? <div className="rows">{l.map(row)}</div> : <p className="empty">아직 글이 없습니다.</p> }
+  const hero = of("주보")[0]
+  return (
+    <div className="df">
+      <style>{CSS}</style>
+      <div className="ch"><span><b>지구촌교회 청년2부 DREAM</b><span>주보 {of("주보").length} · 나눔지 {of("나눔지").length}</span></span></div>
+      <div className="tabs">{TABS.map(([k, l]) => <button key={k} aria-pressed={tab === k} onClick={() => go(k)}>{l}</button>)}</div>
+      {tab === "home" ? (
+        <>
+          {hero && (
+            <a href={"/posts/" + hero.slug} style={{ display: "block", marginTop: 12 }}>
+              <Pic p={hero} />
+              <span className="meta"><span className="av">D</span><span><h3>{hero.title}</h3><p>드림공동체 · {hero.desc ? hero.desc + " · " : ""}{fmt(hero.date)}</p></span></span>
+            </a>
+          )}
+          <button className="sec" onClick={() => go("jubo")}>주보</button>{list("주보")}
+          <button className="sec" onClick={() => go("share")}>나눔지</button>{list("나눔지")}
+        </>
+      ) : list(tab === "jubo" ? "주보" : "나눔지")}
+    </div>
+  )
+}
+`
+
+if (fileURLToPath(import.meta.url) === process.argv[1]) {
+  const framer = await connect(process.env.FRAMER_PROJECT_URL, process.env.FRAMER_API_KEY)
+  try {
+    const col = (await framer.getCollections()).find(c => c.name === (process.env.FRAMER_COLLECTION || "Posts"))
+    const { file, count } = await syncFeed(framer, col)
+    console.log("목록 코드:", file.name, "글", count, "exports", JSON.stringify(file.exports?.map(e => [e.name, e.type, e.insertURL])))
+  } finally {
+    await framer.disconnect()
+  }
+}

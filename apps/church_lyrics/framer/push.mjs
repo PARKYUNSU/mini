@@ -4,6 +4,7 @@
 // --no-publish    : 넣기만 하고 게시하지 않습니다.
 // 실행: node --env-file=../../../.env push.mjs < item.json
 import { connect } from "framer-api"
+import { syncFeed } from "./feed.mjs"
 
 const COLLECTION = process.env.FRAMER_COLLECTION || "Posts"
 const args = new Set(process.argv.slice(2))
@@ -40,6 +41,8 @@ try {
   const byDate = (a, b) => String(v(a, "Published On")).localeCompare(String(v(b, "Published On")))
   const share = now.filter(i => v(i, "Category") === "나눔지").sort(byDate)
   await col.setItemOrder([...share, ...now.filter(i => !share.includes(i)).sort(byDate)].map(i => i.id))
+  // 휴대폰 목록(DreamFeed.tsx)은 글 목록을 코드에 담으므로 다시 만듦
+  console.log("휴대폰 목록 글:", (await syncFeed(framer, col)).count)
   if (!args.has("--no-publish")) {
     const result = await framer.publish()
     await framer.deploy(result.deployment.id)
