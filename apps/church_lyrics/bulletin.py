@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import html
 import os
 import re
 import tempfile
@@ -121,6 +122,38 @@ def copy_text(row, songs, ads, events) -> str:
         if link and link not in special._txt(p, "내용"):
             out.append(f"- 링크: {link}")
     return "\n".join(out)
+
+
+_URL_IN = re.compile(r"https?://[^\s<>\"')]+")
+
+
+def _html_line(text: str) -> str:
+    """한 줄을 HTML 로(주소는 누를 수 있게)."""
+    out, last = [], 0
+    for m in _URL_IN.finditer(text):
+        out += [html.escape(text[last:m.start()]), f'<a href="{html.escape(m.group())}">{html.escape(m.group())}</a>']
+        last = m.end()
+    return "".join(out + [html.escape(text[last:])])
+
+
+def web_item(day: date, ads, events, row=None) -> dict:
+    """온라인 주보(Framer 'Posts' 한 칸) 내용. slug 는 날짜라 같은 주는 고쳐 씁니다(12-15)."""
+    t = lambda k: special._txt(row, k) if row else ""  # noqa: E731
+    h = []
+    if t("설교 제목") or t("성경"):
+        h += ["<h2>말씀</h2>"] + [f"<p>{_html_line(x)}</p>" for x in (t("설교 제목"), t("성경"), t("설교")) if x]
+    if events:
+        h += ["<h2>공동체 일정</h2>", "<ul>"] + [f"<li>{_html_line(_title(p))}</li>" for p in events] + ["</ul>"]
+    h.append("<h2>광고</h2>")
+    for i, p in enumerate(ads, 1):
+        h.append(f"<h3>{i}. {html.escape(_title(p))}</h3>")
+        h += [f"<p>{_html_line(x)}</p>" for x in body_lines(special._txt(p, "내용"))]
+        link = special._txt(p, "링크")
+        if link and link not in special._txt(p, "내용"):
+            h.append(f'<p><a href="{html.escape(link)}">바로가기</a></p>')
+    return {"slug": day.isoformat(), "title": f"{day.month}/{day.day} 주보",
+            "description": t("설교 제목") or f"광고 {len(ads)}건 · 일정 {len(events)}건",
+            "category": "주보", "readTime": f"광고 {len(ads)}건", "date": day.isoformat(), "html": "\n".join(h)}
 
 
 # ── 주보 DB 한 줄 ───────────────────────────────────────────────────────────

@@ -124,3 +124,13 @@ def test_due_text_reads_friday_2359(monkeypatch):
     monkeypatch.setenv("CHURCH_BULLETIN_DEADLINE_HOURS", "12")   # 12-08 운영 값: 토 오전 11:59 까지
     assert bulletin.due_text(SUN) == "12/12(토) 오전 11:59"
     assert bulletin.deadline(SUN).isoformat() == "2026-12-12T12:00:00+09:00"
+
+
+def test_web_item_html_escapes_and_links():
+    from apps.church_lyrics import bulletin
+    ad = {"properties": {"광고 제목": {"type": "title", "title": [{"plain_text": "A<B"}]},
+                         "내용": {"type": "rich_text", "rich_text": [{"plain_text": "신청: https://bit.ly/x"}]}}}
+    item = bulletin.web_item(date(2026, 12, 20), [ad], [])
+    assert item["slug"] == "2026-12-20" and item["title"] == "12/20 주보"
+    assert "<h3>1. A&lt;B</h3>" in item["html"]
+    assert '<a href="https://bit.ly/x">https://bit.ly/x</a>' in item["html"]

@@ -1,0 +1,44 @@
+// 온라인 주보: stdin 의 JSON 한 건을 Framer 'Posts' 모음에 slug 로 넣거나 고치고, 게시합니다.
+// 입력: {"slug","title","description","category","readTime","date","html","image"?}
+// --clear-samples : 템플릿 예시 글(slug 가 날짜 꼴이 아닌 것)을 지웁니다(처음 한 번).
+// --no-publish    : 넣기만 하고 게시하지 않습니다.
+// 실행: node --env-file=../../../.env push.mjs < item.json
+import { connect } from "framer-api"
+
+const COLLECTION = process.env.FRAMER_COLLECTION || "Posts"
+const args = new Set(process.argv.slice(2))
+const input = JSON.parse(await new Promise(r => { let s = ""; process.stdin.on("data", d => s += d).on("end", () => r(s)) }))
+
+const framer = await connect(process.env.FRAMER_PROJECT_URL, process.env.FRAMER_API_KEY)
+try {
+  const col = (await framer.getCollections()).find(c => c.name === COLLECTION)
+  if (!col) throw new Error(`모음 없음: ${COLLECTION}`)
+  const fields = Object.fromEntries((await col.getFields()).map(f => [f.name, f]))
+  const items = await col.getItems()
+  if (args.has("--clear-samples")) {
+    const samples = items.filter(i => !/^\d{4}-\d{2}-\d{2}$/.test(i.slug)).map(i => i.id)
+    if (samples.length) await col.removeItems(samples)
+    console.log("예시 글 지움:", samples.length)
+  }
+  const set = (name, value) => (fields[name] && value != null && value !== ""
+    ? { [fields[name].id]: { type: fields[name].type, value } } : {})
+  const fieldData = {
+    ...set("Title", input.title),
+    ...set("Description", input.description),
+    ...set("Category", input.category),
+    ...set("Read Time", input.readTime),
+    ...set("Published On", input.date),
+    ...set("Content", input.html),
+    ...set("Image", input.image),
+  }
+  const old = items.find(i => i.slug === input.slug)
+  await col.addItems([{ ...(old ? { id: old.id } : {}), slug: input.slug, fieldData }])
+  console.log(old ? "고침:" : "넣음:", input.slug)
+  if (!args.has("--no-publish")) {
+    const result = await framer.publish()
+    await framer.deploy(result.deployment.id)
+    console.log("게시:", JSON.stringify(result.hostnames ?? ""))
+  }
+} finally {
+  await framer.disconnect()
+}
