@@ -79,6 +79,8 @@ const THEME_CSS = (["light", "dark"] as const).map((m) =>
   "html[data-dream=" + m + "]{color-scheme:" + m + "}" +
   "html[data-dream=" + m + "] body{" + TOKENS.map(([id, l, d]) => "--token-" + id + ":" + (m === "dark" ? d : l)).join(";") + "}" +
   "html[data-dream=" + m + "] .df{" + (m === "dark" ? DARK : LIGHT) + "}").join("\n")
+  // 무료 framer.app 주소는 방문자에게도 편집 버튼이 보여 숨김(편집은 Framer 편집기에서)
+  + "\n#__framer-editorbar-container{display:none!important}"
 const load = () => { try { const v = localStorage.getItem(KEY); return v === "light" || v === "dark" ? v : null } catch { return null } }
 function applyTheme(t: string | null) {
   const h = document.documentElement
