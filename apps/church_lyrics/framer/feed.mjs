@@ -30,7 +30,7 @@ const POSTS: { slug: string; title: string; desc: string; kind: string; date: st
 
 const CSS = ${"`"}
 .df{--bg:#fff;--ink:#0f0f0f;--sub:#606060;--chip:#f2f2f2;--line:#e5e5e5;--red:#e5483b;
- width:100%;color:var(--ink);font-family:"Noto Sans KR",system-ui,sans-serif;background:var(--bg);border-radius:24px;overflow:hidden;padding-bottom:24px}
+ width:100%;container-type:inline-size;color:var(--ink);font-family:"Noto Sans KR",system-ui,sans-serif;background:var(--bg);border-radius:24px;overflow:hidden;padding-bottom:24px}
 @media (prefers-color-scheme: dark){.df{--bg:#0f0f0f;--ink:#f1f1f1;--sub:#aaa;--chip:#272727;--line:#303030}}
 .df *{box-sizing:border-box}.df a{color:inherit;text-decoration:none}
 .df .ch{display:flex;align-items:center;gap:12px;padding:16px 14px 6px}
@@ -50,6 +50,15 @@ const CSS = ${"`"}
 .df .rows{display:grid;gap:14px;padding-top:12px}.df .sec+.rows{padding-top:0}
 .df .row{display:flex;gap:12px;padding:0 14px}
 .df .row .pic{flex:none;width:45%}.df .row .th,.df .row .tile{border-radius:10px}
+.df .hero{display:block;margin-top:12px}
+@container (min-width:700px){
+ .df .ch{padding:24px 24px 8px}.df .tabs{padding:0 12px}.df .tabs button{flex:0 0 auto;padding:0 24px}
+ .df .hero{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:20px;padding:20px 24px 0;align-items:start}
+ .df .hero .th,.df .hero .tile{border-radius:14px}.df .hero .meta{padding:4px 0}.df .hero h3{font-size:22px}
+ .df .sec{margin:32px 24px 12px}
+ .df .rows{grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:24px 16px;padding:16px 24px 0}.df .sec+.rows{padding-top:0}
+ .df .row{flex-direction:column;gap:8px;padding:0}.df .row .pic{width:100%}
+}
 .df .empty{padding:24px 14px;color:var(--sub)}
 ${"`"}
 
@@ -92,7 +101,7 @@ export default function DreamFeed() {
       {tab === "home" ? (
         <>
           {hero && (
-            <a href={"/posts/" + hero.slug} style={{ display: "block", marginTop: 12 }}>
+            <a className="hero" href={"/posts/" + hero.slug}>
               <Pic p={hero} />
               <span className="meta"><span className="av">D</span><span><h3>{hero.title}</h3><p>드림공동체 · {hero.desc ? hero.desc + " · " : ""}{fmt(hero.date)}</p></span></span>
             </a>
