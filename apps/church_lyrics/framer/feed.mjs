@@ -17,7 +17,8 @@ export async function syncFeed(framer, col) {
     date: String(v(i, "Published On") ?? "").slice(0, 10),
     img: v(i, "Image")?.url ?? "",
   })).sort((a, b) => b.date.localeCompare(a.date))
-  const code = SOURCE.replace("__POSTS__", JSON.stringify(posts))
+  const tokens = (await framer.getColorStyles()).filter(c => c.dark).map(c => [c.id, c.light, c.dark])
+  const code = SOURCE.replace("__POSTS__", JSON.stringify(posts)).replace("__TOKENS__", JSON.stringify(tokens))
   const old = (await framer.getCodeFiles()).find(f => f.name === FEED_FILE)
   const file = old ? await old.setFileContent(code) : await framer.createCodeFile(FEED_FILE, code)
   return { file, count: posts.length }
@@ -36,9 +37,14 @@ const CSS = ${"`"}
 .df .ch{display:flex;align-items:center;gap:12px;padding:16px 14px 6px}
 .df .av{flex:none;width:36px;height:36px;border-radius:50%;background:var(--red);color:#fff;display:grid;place-items:center;font-weight:700;font-size:15px}
 .df .ch .av{width:48px;height:48px;font-size:19px}
+.df .ch{justify-content:space-between}
+.df .mode{flex:none;width:40px;height:40px;border-radius:50%;border:0;background:var(--chip);color:var(--ink);display:grid;place-items:center;cursor:pointer}.df .mode svg{width:22px;height:22px}
 .df .ch b{font-size:20px;display:block;color:var(--ink)}.df .ch span{font-size:13px;color:var(--sub)}
 .df .tabs{display:flex;border-bottom:1px solid var(--line);margin-top:6px}
 .df .tabs button{flex:1;height:50px;font-family:inherit;font-weight:700;font-size:18px;color:var(--sub);background:none;border:0;border-bottom:3px solid transparent;cursor:pointer}
+.df .tabs a{flex:1;height:50px;display:grid;place-items:center;font-weight:700;font-size:18px;color:var(--sub);border-bottom:3px solid transparent}
+.df .tabs a[aria-pressed=true]{color:var(--ink);border-color:var(--ink)}
+.df.top{padding-bottom:0}
 .df .tabs button[aria-pressed=true]{color:var(--ink);border-color:var(--ink)}
 .df .th{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;background:#202124}
 .df .tile{aspect-ratio:16/9;display:flex;align-items:flex-end;padding:12px;background:#2f4a22;color:#f4efe6;font-weight:700;font-size:15px;line-height:1.3}
@@ -52,7 +58,7 @@ const CSS = ${"`"}
 .df .row .pic{flex:none;width:45%}.df .row .th,.df .row .tile{border-radius:10px}
 .df .hero{display:block;margin-top:12px}
 @container (min-width:700px){
- .df .ch{padding:24px 24px 8px}.df .tabs{padding:0 12px}.df .tabs button{flex:0 0 auto;padding:0 24px}
+ .df .ch{padding:24px 24px 8px}.df .tabs{padding:0 12px}.df .tabs button,.df .tabs a{flex:0 0 auto;padding:0 24px}
  .df .hero{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:20px;padding:20px 24px 0;align-items:start}
  .df .hero .th,.df .hero .tile{border-radius:14px}.df .hero .meta{padding:4px 0}.df .hero h3{font-size:22px}
  .df .sec{margin:32px 24px 12px}
@@ -62,11 +68,69 @@ const CSS = ${"`"}
 .df .empty{padding:24px 14px;color:var(--sub)}
 ${"`"}
 
+// 라이트/다크 직접 고르기: Framer 색 토큰(--token-*)과 목록 색을 html[data-dream] 으로 덮어씀. 고른 값은 이 기기 localStorage 에만.
+const TOKENS: [string, string, string][] = __TOKENS__
+const KEY = "dream-theme"
+const LIGHT = "--bg:#fff;--ink:#0f0f0f;--sub:#606060;--chip:#f2f2f2;--line:#e5e5e5"
+const DARK = "--bg:#0f0f0f;--ink:#f1f1f1;--sub:#aaa;--chip:#272727;--line:#303030"
+const THEME_CSS = (["light", "dark"] as const).map((m) =>
+  "html[data-dream=" + m + "]{color-scheme:" + m + "}" +
+  "html[data-dream=" + m + "] body{" + TOKENS.map(([id, l, d]) => "--token-" + id + ":" + (m === "dark" ? d : l)).join(";") + "}" +
+  "html[data-dream=" + m + "] .df{" + (m === "dark" ? DARK : LIGHT) + "}").join("\n")
+const load = () => { try { const v = localStorage.getItem(KEY); return v === "light" || v === "dark" ? v : null } catch { return null } }
+function applyTheme(t: string | null) {
+  const h = document.documentElement
+  if (!document.getElementById(KEY)) { const st = document.createElement("style"); st.id = KEY; st.textContent = THEME_CSS; document.head.appendChild(st) }
+  if (t) h.setAttribute("data-dream", t); else h.removeAttribute("data-dream")
+}
+
 const TABS: [string, string][] = [["home", "홈"], ["jubo", "주보"], ["share", "나눔지"]]
 const fmt = (d: string) => (d ? d.slice(0, 4) + ". " + Number(d.slice(5, 7)) + ". " + Number(d.slice(8, 10)) + "." : "")
 
 function Pic({ p }: { p: (typeof POSTS)[number] }) {
   return p.img ? <img className="th" src={p.img} alt="" /> : <div className="tile">{p.title}</div>
+}
+
+function useDark() {
+  const [dark, setDark] = React.useState(false)
+  React.useEffect(() => {
+    const t = load(); applyTheme(t)
+    setDark(t ? t === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches)
+  }, [])
+  const flip = () => { const t = dark ? "light" : "dark"; try { localStorage.setItem(KEY, t) } catch {} ; applyTheme(t); setDark(!dark) }
+  return [dark, flip] as const
+}
+
+function Head({ dark, flip }: { dark: boolean; flip: () => void }) {
+  return (
+    <div className="ch"><b>지구촌교회 청년2부 DREAM</b>
+      <button className="mode" onClick={flip} aria-label={dark ? "라이트 모드로" : "다크 모드로"}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round">
+          {dark ? <><circle cx="12" cy="12" r="4.5" /><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4" /></>
+            : <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" />}
+        </svg>
+      </button>
+    </div>
+  )
+}
+
+/**
+ * 글 화면 맨 위: 채널명 · 라이트/다크 · 탭(누르면 홈 목록으로)
+ * @framerSupportedLayoutWidth any-prefer-fixed
+ * @framerSupportedLayoutHeight auto
+ */
+export function DreamTop() {
+  const [dark, flip] = useDark()
+  const [kind, setKind] = React.useState("")
+  React.useEffect(() => { const slug = location.pathname.split("/").pop(); setKind(POSTS.find((p) => p.slug === slug)?.kind ?? "") }, [])
+  const cur = kind === "주보" ? "jubo" : kind === "나눔지" ? "share" : ""
+  return (
+    <div className="df top">
+      <style>{CSS}</style>
+      <Head dark={dark} flip={flip} />
+      <div className="tabs">{TABS.map(([k, l]) => <a key={k} aria-pressed={cur === k} href={k === "home" ? "/" : "/?tab=" + k}>{l}</a>)}</div>
+    </div>
+  )
 }
 
 /**
@@ -75,6 +139,7 @@ function Pic({ p }: { p: (typeof POSTS)[number] }) {
  */
 export default function DreamFeed() {
   const [tab, setTab] = React.useState("home")
+  const [dark, flip] = useDark()
   React.useEffect(() => {
     const t = new URLSearchParams(window.location.search).get("tab")
     if (t && TABS.some(([k]) => k === t)) setTab(t)
@@ -96,7 +161,7 @@ export default function DreamFeed() {
   return (
     <div className="df">
       <style>{CSS}</style>
-      <div className="ch"><b>지구촌교회 청년2부 DREAM</b></div>
+      <Head dark={dark} flip={flip} />
       <div className="tabs">{TABS.map(([k, l]) => <button key={k} aria-pressed={tab === k} onClick={() => go(k)}>{l}</button>)}</div>
       {tab === "home" ? (
         <>
