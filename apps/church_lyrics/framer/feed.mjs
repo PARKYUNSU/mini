@@ -36,9 +36,9 @@ const CSS = ${"`"}
 .df .ch{display:flex;align-items:center;gap:12px;padding:16px 14px 6px}
 .df .av{flex:none;width:36px;height:36px;border-radius:50%;background:var(--red);color:#fff;display:grid;place-items:center;font-weight:700;font-size:15px}
 .df .ch .av{width:48px;height:48px;font-size:19px}
-.df .ch b{font-size:18px;display:block;color:var(--ink)}.df .ch span{font-size:13px;color:var(--sub)}
+.df .ch b{font-size:20px;display:block;color:var(--ink)}.df .ch span{font-size:13px;color:var(--sub)}
 .df .tabs{display:flex;border-bottom:1px solid var(--line);margin-top:6px}
-.df .tabs button{flex:1;height:46px;font:500 16px/1 inherit;font-family:inherit;color:var(--sub);background:none;border:0;border-bottom:3px solid transparent;cursor:pointer}
+.df .tabs button{flex:1;height:50px;font-family:inherit;font-weight:700;font-size:18px;color:var(--sub);background:none;border:0;border-bottom:3px solid transparent;cursor:pointer}
 .df .tabs button[aria-pressed=true]{color:var(--ink);border-color:var(--ink)}
 .df .th{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;background:#202124}
 .df .tile{aspect-ratio:16/9;display:flex;align-items:flex-end;padding:12px;background:#2f4a22;color:#f4efe6;font-weight:700;font-size:15px;line-height:1.3}
@@ -96,14 +96,14 @@ export default function DreamFeed() {
   return (
     <div className="df">
       <style>{CSS}</style>
-      <div className="ch"><span><b>지구촌교회 청년2부 DREAM</b><span>주보 {of("주보").length} · 나눔지 {of("나눔지").length}</span></span></div>
+      <div className="ch"><b>지구촌교회 청년2부 DREAM</b></div>
       <div className="tabs">{TABS.map(([k, l]) => <button key={k} aria-pressed={tab === k} onClick={() => go(k)}>{l}</button>)}</div>
       {tab === "home" ? (
         <>
           {hero && (
             <a className="hero" href={"/posts/" + hero.slug}>
               <Pic p={hero} />
-              <span className="meta"><span className="av">D</span><span><h3>{hero.title}</h3><p>드림공동체 · {hero.desc ? hero.desc + " · " : ""}{fmt(hero.date)}</p></span></span>
+              <span className="meta"><span className="av">D</span><span><h3>{hero.title}</h3><p>드림공동체 · {fmt(hero.date)}</p></span></span>
             </a>
           )}
           <button className="sec" onClick={() => go("jubo")}>주보</button>{list("주보")}
