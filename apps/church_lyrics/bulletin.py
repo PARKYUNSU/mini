@@ -141,13 +141,14 @@ def web_item(day: date, ads, events, row=None) -> dict:
     t = lambda k: special._txt(row, k) if row else ""  # noqa: E731
     h = []
     if t("설교 제목") or t("성경"):
-        h += ["<h2>말씀</h2>"] + [f"<p>{_html_line(x)}</p>" for x in (t("설교 제목"), t("성경"), t("설교")) if x]
+        h += ["<h3>말씀</h3>", "<p>" + "<br>".join(_html_line(x) for x in (t("설교 제목"), t("성경"), t("설교")) if x) + "</p>"]
     if events:
-        h += ["<h2>공동체 일정</h2>", "<ul>"] + [f"<li>{_html_line(_title(p))}</li>" for p in events] + ["</ul>"]
-    h.append("<h2>광고</h2>")
+        h += ["<h3>공동체 일정</h3>", "<ul>"] + [f"<li>{_html_line(_title(p))}</li>" for p in events] + ["</ul>"]
+    h.append("<h3>광고</h3>")
     for i, p in enumerate(ads, 1):
-        h.append(f"<h3>{i}. {html.escape(_title(p))}</h3>")
-        h += [f"<p>{_html_line(x)}</p>" for x in body_lines(special._txt(p, "내용"))]
+        # 광고가 10개 넘어도 짧게: 제목은 굵은 글, 내용 줄은 한 문단 안에서 줄바꿈(12-15)
+        lines = [f"<strong>{i}. {html.escape(_title(p))}</strong>"] + [_html_line(x) for x in body_lines(special._txt(p, "내용"))]
+        h.append("<p>" + "<br>".join(lines) + "</p>")
         link = special._txt(p, "링크")
         if link and link not in special._txt(p, "내용"):
             h.append(f'<p><a href="{html.escape(link)}">바로가기</a></p>')

@@ -44,7 +44,9 @@ const CSS = ${"`"}
 .df .tabs button{flex:1;height:50px;font-family:inherit;font-weight:700;font-size:18px;color:var(--sub);background:none;border:0;border-bottom:3px solid transparent;cursor:pointer}
 .df .tabs a{flex:1;height:50px;display:grid;place-items:center;font-weight:700;font-size:18px;color:var(--sub);border-bottom:3px solid transparent}
 .df .tabs a[aria-pressed=true]{color:var(--ink);border-color:var(--ink)}
-.df.top{padding-bottom:0}
+.df.top{padding-bottom:12px}
+.df .pn{display:flex;justify-content:space-between;gap:8px;padding:12px 14px 0}
+.df .pn a{height:34px;padding:0 14px;border-radius:17px;background:var(--chip);display:flex;align-items:center;font-size:14px;font-weight:500}
 .df .tabs button[aria-pressed=true]{color:var(--ink);border-color:var(--ink)}
 .df .th{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;background:#202124}
 .df .tile{aspect-ratio:16/9;display:flex;align-items:flex-end;padding:12px;background:#2f4a22;color:#f4efe6;font-weight:700;font-size:15px;line-height:1.3}
@@ -121,14 +123,24 @@ function Head({ dark, flip }: { dark: boolean; flip: () => void }) {
  */
 export function DreamTop() {
   const [dark, flip] = useDark()
-  const [kind, setKind] = React.useState("")
-  React.useEffect(() => { const slug = location.pathname.split("/").pop(); setKind(POSTS.find((p) => p.slug === slug)?.kind ?? "") }, [])
-  const cur = kind === "주보" ? "jubo" : kind === "나눔지" ? "share" : ""
+  const [slug, setSlug] = React.useState("")
+  React.useEffect(() => setSlug(location.pathname.split("/").pop() ?? ""), [])
+  const me = POSTS.find((p) => p.slug === slug)
+  const cur = me?.kind === "주보" ? "jubo" : me?.kind === "나눔지" ? "share" : ""
+  // 주보끼리만 앞뒤(POSTS 는 최신 순): 전 주 = 다음 칸, 다음 주 = 앞 칸. 나눔지는 없음.
+  const jubo = POSTS.filter((p) => p.kind === "주보"), at = jubo.findIndex((p) => p.slug === slug)
+  const older = at >= 0 ? jubo[at + 1] : undefined, newer = at > 0 ? jubo[at - 1] : undefined
   return (
     <div className="df top">
       <style>{CSS}</style>
       <Head dark={dark} flip={flip} />
       <div className="tabs">{TABS.map(([k, l]) => <a key={k} aria-pressed={cur === k} href={k === "home" ? "/" : "/?tab=" + k}>{l}</a>)}</div>
+      {(older || newer) && (
+        <div className="pn">
+          {older ? <a href={"/posts/" + older.slug}>‹ {older.title}</a> : <span />}
+          {newer ? <a href={"/posts/" + newer.slug}>{newer.title} ›</a> : <span />}
+        </div>
+      )}
     </div>
   )
 }
