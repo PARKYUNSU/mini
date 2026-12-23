@@ -57,7 +57,7 @@ from apps.telegram_bot.agent_telegram import (
 )
 from core.bridge import progress
 from apps.telegram_bot import answer_feedback, rag_engine
-from apps.telegram_bot.paper_list_light import list_stored_papers_text as papers_list_stdlib
+from apps.telegram_bot.paper_list_light import send_paper_list
 
 
 def _call_with_retry(fn, waits=(2, 4, 8), sleep=time.sleep):
@@ -362,18 +362,11 @@ def main() -> None:
         chat_id = str(message.chat.id)
         if chat_id not in allowed_ids:
             return
-        body = papers_list_stdlib(PROJECT_ROOT)
-        header = "📚 저장된 논문 (raw_data_queue/crawled_papers.jsonl)\n\n"
-        full = header + body
-        chunks = _split_telegram_chunks(full)
-        for i, chunk in enumerate(chunks):
-            prefix = f"({i + 1}/{len(chunks)})\n" if len(chunks) > 1 else ""
-            if i == 0:
-                bot.reply_to(message, prefix + chunk)
-            else:
-                bot.send_message(chat_id, prefix + chunk)
-            if i < len(chunks) - 1:
-                time.sleep(0.35)
+        try:
+            send_paper_list(bot, message)
+        except Exception as e:  # noqa: BLE001 — 실패해도 사용자에게 알린다
+            print(f"[papers] 오류: {e}\n{traceback.format_exc()}", flush=True)
+            bot.reply_to(message, f"⚠️ 목록 전송 실패: {str(e)[:500]}")
 
     @bot.message_handler(content_types=["text", "photo"], func=lambda m: True)
     def handle(message):
