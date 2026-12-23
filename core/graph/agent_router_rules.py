@@ -608,6 +608,26 @@ def asks_paper_in_db(user_request: str) -> bool:
     )
 
 
+# 낱말 하나하나가 모두 이 꼴이어야 '주제 없음'이다 — "추천 시스템 논문 하나만"의 '추천' 같은 주제어는 걸리지 않는다
+_ANY_PAPER_WORD_RE = re.compile(
+    r"랜덤(?:으로|하게)?|무작위로|아무(?:거나|것이나|나|논문이나|논문)?|상관없(?:이|으니|어|는데)|뭐든(?:지)?|"
+    r"우리|(?:db|디비)(?:에|에서)?|있는|저장된|중(?:에|에서)?|논문(?:이나|을|들)?|하나(?:만|를)?|한|(?:한)?(?:편|개)(?:만|을)?|좀|"
+    r"재[밌미]있?는(?:거|걸로|것)?|자세히|"
+    r"(?:요약|설명|추천|소개|검색|조회)해(?:줘|봐|줄래|주세요)?|(?:골라|뽑아|알려|보여|읽어)(?:줘|봐|줄래|주세요)?|줘|봐|줄래|주세요"
+)
+
+
+def asks_any_paper(user_request: str) -> bool:
+    """주제 없이 저장 논문 아무거나 한 편을 달라는가 ("논문 아무거나 하나 알려줘")."""
+    text = re.sub(r"(요약|설명|추천|소개|검색|조회|알려|보여|골라|뽑아)\s+(?=해|줘|주세요)", r"\1", (user_request or "").lower())
+    words = re.findall(r"[가-힣a-z0-9]+", text)
+    return (
+        "논문" in text
+        and bool(re.search(r"랜덤|무작위|아무|상관없|뭐든|하나|한\s*(?:편|개)", text))
+        and all(_ANY_PAPER_WORD_RE.fullmatch(w) for w in words)
+    )
+
+
 def match_whitelisted_tool(
     user_request: str,
     req_lower: str,
@@ -751,6 +771,8 @@ def router_step1_hard_rules(
         return {"route_type": "direct_answer", "router_choice": "A"}
     if is_meta_bot_availability_query(user_request, req_lower):
         return {"route_type": "direct_answer", "router_choice": "A"}
+    if asks_any_paper(user_request):  # 목록 도구로 가면 한 편 대신 최신 10편 제목만 나온다
+        return {"route_type": "direct_answer", "router_choice": "B"}
     whitelisted_tool = match_whitelisted_tool(user_request, req_lower, d, is_scheduled=is_scheduled)
     if whitelisted_tool:
         out = {"route_type": "use_existing_tool", "router_choice": "B", "used_tool_name": whitelisted_tool}

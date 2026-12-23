@@ -2226,9 +2226,6 @@ class ChromaRAGPublic:
             name_query=name_query,
         )
 
-    def list_papers(self) -> str:
-        return list_stored_papers_text()
-
 
 _public = ChromaRAGPublic()
 
@@ -2258,32 +2255,6 @@ def reset_chroma_rag_singleton_for_tests() -> None:
     global _chroma_singleton
     with _chroma_singleton_lock:
         _chroma_singleton = None
-
-
-def list_stored_papers_text() -> str:
-    """raw_data_queue/crawled_papers.jsonl 기준 고유 paper_id·title (Chroma/임베딩 로드 없음)."""
-    try:
-        raw_path = RAW_DATA_QUEUE_DIR / "crawled_papers.jsonl"
-        if not raw_path.exists():
-            return "저장된 논문이 없습니다."
-        seen: set[str] = set()
-        lines: list[str] = []
-        with raw_path.open(encoding="utf-8", errors="replace") as f:
-            for line in f:
-                if not line.strip():
-                    continue
-                try:
-                    d = json.loads(line)
-                    pid = d.get("paper_id", "")
-                    title = d.get("title", "")
-                    if pid and pid not in seen:
-                        seen.add(pid)
-                        lines.append(f"- {pid}: {title}")
-                except json.JSONDecodeError:
-                    continue
-        return "\n".join(lines) if lines else "저장된 논문이 없습니다."
-    except Exception as e:
-        return f"목록 조회 오류: {e}"
 
 
 class ChromaRAGTool:
@@ -2555,6 +2526,3 @@ class ChromaRAGTool:
             if fb.strip():
                 return fb
             return f"검색 오류: {e}"
-
-    def list_papers(self) -> str:
-        return list_stored_papers_text()

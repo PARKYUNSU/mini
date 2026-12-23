@@ -6,6 +6,7 @@ import contextlib
 import itertools
 import logging
 import os
+import random
 import re
 import traceback
 import time
@@ -18,6 +19,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.types import interrupt
 
+from core.rag.bm25_index import get_bm25_searcher
 from core.rag.agent_chroma_rag import context_abstract_chars, get_chroma_rag_tool
 from core.config.agent_config import (
     RAG_ANSWER_MODEL,
@@ -169,6 +171,7 @@ from core.llm.agent_prompts import (
 )
 from core.graph.agent_router_rules import (
     _is_followup_vague_query,
+    asks_any_paper,
     is_explicit_python_coding_request,
     is_factual_lookup,
     is_meta_bot_availability_query,
@@ -1443,11 +1446,15 @@ def direct_answer_node(state: AgentState, *, config: RunnableConfig) -> dict:
             # B: RAG — rag.search()는 agent_chroma_rag에서 owner 스레드로 직렬화되며,
             # ChromaRAGTool 내부에서 collection.query는 _db_lock으로 동시 진입을 막는다(async 미사용).
             _da_trace("branch", "B RAG chroma+llm")
-            req_lower = user_request.lower()
 
             depth_keywords = ("자세히", "더", "길게", "상세하게", "구체적으로")
             wants_depth = any(k in user_request for k in depth_keywords)
             prefer_single_hit = _prefer_single_hit_rag_context(user_request, wants_depth=wants_depth)
+            if asks_any_paper(user_request):  # 검색할 주제가 없다 → 한 편 뽑아 그 논문을 묻는 질문으로 바꾼다
+                prefer_single_hit = True
+                _papers = [p["title"] for p in get_bm25_searcher().list_papers() if p["title"]]
+                if _papers:
+                    user_request = f"{random.choice(_papers)} 논문 설명해줘"
             # 단일은 Top-1, 다중은 Top-5로 LLM 컨텍스트를 제한하기 때문에
             # Chroma query는 넉넉히 가져와도 되고, 최종 전달은 뒤에서 잘라냄
             _hist_ok = rag_history_allowed(user_request)
@@ -1481,127 +1488,117 @@ def direct_answer_node(state: AgentState, *, config: RunnableConfig) -> dict:
             _topics: list[str] = []
             _list_on = list_mode_active(user_request, prefer_single_hit=prefer_single_hit)
 
+            cached_rag = (state.get("rag_context") or "").strip()
+            _reuse = followup_reuse_context(session, user_request)
+            # 여러 주제 질문: 주제마다 검색해 번갈아 앞에 놓고 목록 모드(10편)로 답한다 — 나뉘면 비교 분리 검색 ·
+            # 정답 유무 판정은 하지 않는다 (RAG_TOPIC_SPLIT, docs/experiments/topic_split_1103). 상위 5 경로에서는
+            # 자르기 앞 거르기가 하위 주제 문서를 빼 2편까지 줄었다(dev D_140 19→2).
             if (
-                prefer_single_hit
-                and ("chromadb" in req_lower or "논문" in user_request)
-                and any(w in user_request for w in ("목록", "알려줘", "뭐 있어", "조회", "검색"))
+                not _reuse
+                and not prefer_single_hit
+                and os.getenv("RAG_TOPIC_SPLIT", "0").strip() == "1"
+                and topic_split_candidate(user_request)
             ):
-                _da_trace("before rag.list_papers()", "sync jsonl, no chroma query")
-                rag_context = rag.list_papers()
-                _da_trace("after rag.list_papers()", f"len={len(rag_context)}")
-                _src = "list_papers"
+                _topics = _extract_subtopics(user_request)
+                _da_trace("topic split", repr(_topics))
+                _list_on = _list_on or bool(_topics)
+            if _reuse:
+                rag_context = _reuse
+                _src = "followup_reuse"
+                _da_trace("rag_context reused from previous answer", f"len={len(rag_context)}")
+            elif _list_on:
+                # 목록 질문: 라우터 컨텍스트(3편)를 쓰지 않고 10편 다시 검색 (docs/experiments/list_mode_1016)
+                rag_context = rag.search(
+                    rag_query, top_k=LIST_MODE_TOP_K, session_context=_recent_ctx, wants_depth=False,
+                    name_query=user_request,
+                )
+                _src = "list"
+                _da_trace("list mode search", f"len={len(rag_context)}")
+            # 라우터 5편 대신 15편 다시 검색해 거르기 (RAG_ROUTER_RESEARCH, docs/experiments/router_research_1028)
+            elif cached_rag and cached_rag != "관련 문서 없음" and not (
+                _filter_first and os.getenv("RAG_ROUTER_RESEARCH", "0").strip() == "1"
+            ):
+                rag_context = cached_rag
+                _src = "router"
+                _da_trace("rag_context reused from router", f"len={len(rag_context)}")
             else:
-                cached_rag = (state.get("rag_context") or "").strip()
-                _reuse = followup_reuse_context(session, user_request)
-                # 여러 주제 질문: 주제마다 검색해 번갈아 앞에 놓고 목록 모드(10편)로 답한다 — 나뉘면 비교 분리 검색 ·
-                # 정답 유무 판정은 하지 않는다 (RAG_TOPIC_SPLIT, docs/experiments/topic_split_1103). 상위 5 경로에서는
-                # 자르기 앞 거르기가 하위 주제 문서를 빼 2편까지 줄었다(dev D_140 19→2).
-                if (
-                    not _reuse
-                    and not prefer_single_hit
-                    and os.getenv("RAG_TOPIC_SPLIT", "0").strip() == "1"
-                    and topic_split_candidate(user_request)
-                ):
-                    _topics = _extract_subtopics(user_request)
-                    _da_trace("topic split", repr(_topics))
-                    _list_on = _list_on or bool(_topics)
-                if _reuse:
-                    rag_context = _reuse
-                    _src = "followup_reuse"
-                    _da_trace("rag_context reused from previous answer", f"len={len(rag_context)}")
-                elif _list_on:
-                    # 목록 질문: 라우터 컨텍스트(3편)를 쓰지 않고 10편 다시 검색 (docs/experiments/list_mode_1016)
-                    rag_context = rag.search(
-                        rag_query, top_k=LIST_MODE_TOP_K, session_context=_recent_ctx, wants_depth=False,
-                        name_query=user_request,
-                    )
-                    _src = "list"
-                    _da_trace("list mode search", f"len={len(rag_context)}")
-                # 라우터 5편 대신 15편 다시 검색해 거르기 (RAG_ROUTER_RESEARCH, docs/experiments/router_research_1028)
-                elif cached_rag and cached_rag != "관련 문서 없음" and not (
-                    _filter_first and os.getenv("RAG_ROUTER_RESEARCH", "0").strip() == "1"
-                ):
-                    rag_context = cached_rag
-                    _src = "router"
-                    _da_trace("rag_context reused from router", f"len={len(rag_context)}")
-                else:
-                    session_ctx = _recent_ctx
-                    _da_trace("before rag.search()", f"top_k={top_k} wants_depth={wants_depth} (sync collection.query)")
-                    rag_context = rag.search(
-                        rag_query, top_k=top_k, session_context=session_ctx, wants_depth=wants_depth,
-                        name_query=user_request,
-                    )
-                    _da_trace("after rag.search()", f"len={len(rag_context)}")
-                    if query_merge_active() and not prefer_single_hit:
-                        # 원래 검색 결과는 두고 표준 용어 검색어(+ESG 별칭)로 찾은 후보를 합쳐 거르기에 넣는다 (RAG_QUERY_MERGE, 12-01 P3)
-                        _std_q = expand_esg_aliases(user_request, _extract_english_rag_query_base(user_request, session_ctx, std=True))
-                        _new: list[str] = []
-                        if _std_q and _std_q != rag_query:
-                            _std_ctx = rag.search(_std_q, top_k=top_k, session_context=session_ctx, wants_depth=wants_depth,
-                                                  name_query=user_request)
-                            rag_context, _new = _rrf_merge_blocks(rag_context, _std_ctx, head=query_merge_head())
-                        rag_trace.mark(chat_id, "query_merge", query=_std_q, added=_new)
-                if _topics:  # 위 RAG_TOPIC_SPLIT
-                    _per_topic = [
-                        rag.search(t, top_k=top_k, session_context="", wants_depth=False, name_query=t)
-                        for t in _topics
-                    ]
-                    rag_context = _interleave_topic_blocks(rag_context, _per_topic)
-                # 비교 질문: 두 대상을 각각 검색해 앞에 합친다 — 라우터가 넘긴 컨텍스트에도 적용
-                # (RAG_COMPARE_SPLIT, docs/experiments/compare_split_1015)
-                if not _topics and not _reuse and os.getenv("RAG_COMPARE_SPLIT", "0").strip() == "1" and "cmp" in gate_types(user_request):
-                    _targets = _extract_comparison_targets(user_request)
-                    _da_trace("compare split targets", repr(_targets))
-                    if _targets:
-                        def _search_target(t: str) -> str:
-                            return rag.search(t, top_k=top_k, session_context="", wants_depth=False, light_rerank=False,
-                                              name_query=t)
+                session_ctx = _recent_ctx
+                _da_trace("before rag.search()", f"top_k={top_k} wants_depth={wants_depth} (sync collection.query)")
+                rag_context = rag.search(
+                    rag_query, top_k=top_k, session_context=session_ctx, wants_depth=wants_depth,
+                    name_query=user_request,
+                )
+                _da_trace("after rag.search()", f"len={len(rag_context)}")
+                if query_merge_active() and not prefer_single_hit:
+                    # 원래 검색 결과는 두고 표준 용어 검색어(+ESG 별칭)로 찾은 후보를 합쳐 거르기에 넣는다 (RAG_QUERY_MERGE, 12-01 P3)
+                    _std_q = expand_esg_aliases(user_request, _extract_english_rag_query_base(user_request, session_ctx, std=True))
+                    _new: list[str] = []
+                    if _std_q and _std_q != rag_query:
+                        _std_ctx = rag.search(_std_q, top_k=top_k, session_context=session_ctx, wants_depth=wants_depth,
+                                              name_query=user_request)
+                        rag_context, _new = _rrf_merge_blocks(rag_context, _std_ctx, head=query_merge_head())
+                    rag_trace.mark(chat_id, "query_merge", query=_std_q, added=_new)
+            if _topics:  # 위 RAG_TOPIC_SPLIT
+                _per_topic = [
+                    rag.search(t, top_k=top_k, session_context="", wants_depth=False, name_query=t)
+                    for t in _topics
+                ]
+                rag_context = _interleave_topic_blocks(rag_context, _per_topic)
+            # 비교 질문: 두 대상을 각각 검색해 앞에 합친다 — 라우터가 넘긴 컨텍스트에도 적용
+            # (RAG_COMPARE_SPLIT, docs/experiments/compare_split_1015)
+            if not _topics and not _reuse and os.getenv("RAG_COMPARE_SPLIT", "0").strip() == "1" and "cmp" in gate_types(user_request):
+                _targets = _extract_comparison_targets(user_request)
+                _da_trace("compare split targets", repr(_targets))
+                if _targets:
+                    def _search_target(t: str) -> str:
+                        return rag.search(t, top_k=top_k, session_context="", wants_depth=False, light_rerank=False,
+                                          name_query=t)
 
-                        _extras = [_search_target(t) for t in _targets]
-                        rag_context = _merge_rag_blocks(rag_context, _extras)
-                rag_trace.mark(chat_id, "search", src=_src, ids=rag_trace.paper_ids(rag_context),
-                               **({"topics": _topics} if _topics else {}))
-                if _reuse:
-                    pass  # 직전 답에서 이미 걸러진 컨텍스트
-                elif prefer_single_hit and wants_depth:
-                    rag_context = _rag_context_same_paper_all_chunks(rag_context)
-                    _da_trace("rag_context same-paper merged (depth)", f"len={len(rag_context)}")
-                elif prefer_single_hit:
-                    rag_context = _rag_context_first_hit_only(rag_context)
-                    _da_trace("rag_context top-1 only", f"len={len(rag_context)}")
-                elif _list_on:
-                    rag_context = _compact_list_blocks(_rag_context_top_n_hits(rag_context, n=LIST_MODE_TOP_K))
-                    _da_trace("rag_context list mode (compact top-10)", f"len={len(rag_context)}")
-                else:
-                    if _filter_first:
-                        _pool = rag_context
-                        rag_context, _rf_pre = filter_relevant(user_request, rag_context, RAG_ANSWER_MODEL)
-                        print(f"[DEBUG] DirectAnswer: 관련 문서 거르기(자르기 앞) = {_rf_pre}")
-                        if query_fill_active():  # 5편 이상이면 아무 호출 없이 그대로 돌아온다
-                            # 거른 결과가 5편 미만일 때만 표준 용어 검색 후보로 빈자리를 채운다 (RAG_QUERY_MERGE_FILL, 12-01 P3 3차)
-                            rag_context, _fill = _fill_empty_slots(
-                                user_request, rag_query, _pool, rag_context,
-                                lambda q: rag.search(q, top_k=top_k, session_context=_recent_ctx, wants_depth=wants_depth,
-                                                     name_query=user_request),
-                                RAG_ANSWER_MODEL, session_ctx=_recent_ctx)
-                            rag_trace.mark(chat_id, "query_fill", **_fill)
-                        # 5편이 안 되면 찾은 문서로 검색어를 다시 써 빈 칸을 채운다 (RAG_QUERY_REFORM, docs/experiments/query_reform_1105)
-                        if os.getenv("RAG_QUERY_REFORM", "0").strip() == "1":
-                            rag_trace.mark(chat_id, "select_first", filter=_rf_pre, ids=rag_trace.paper_ids(rag_context))
-                            rag_context, _reform = fill_slots(
-                                user_request, rag_query, _pool, rag_context, model=RAG_ANSWER_MODEL,
-                                search=lambda q: rag.search(q, top_k=top_k, session_context=_recent_ctx, wants_depth=wants_depth),
-                            )
-                            rag_trace.mark(chat_id, "reform", **_reform)
-                    _pool_n = rec_pool_n()
-                    _ordered = None
-                    if _pool_n > 5 and judge_agg_active() and is_rec_or_method(user_request) and _RAG_HIT_SEP in rag_context:
-                        # 추천 · 방법 질문: 상위 N 편을 27B 로 먼저 판정해 5편 고르기 (RAG_REC_POOL, 7차 회신 §4)
-                        _pb = [b.strip() for b in rag_context.split(_RAG_HIT_SEP) if b.strip()][:_pool_n]
-                        _ordered = judge_pool_order(user_request, _pb, number_context_papers(_RAG_HIT_SEP.join(_pb))[0])
-                        rag_trace.mark(chat_id, "rec_pool", n=len(_pb), ok=_ordered is not None)
-                    rag_context = _RAG_HIT_SEP.join(_ordered[:5]) if _ordered else _rag_context_top_n_hits(rag_context, n=5)
-                    _da_trace("rag_context top-5 only", f"len={len(rag_context)}")
+                    _extras = [_search_target(t) for t in _targets]
+                    rag_context = _merge_rag_blocks(rag_context, _extras)
+            rag_trace.mark(chat_id, "search", src=_src, ids=rag_trace.paper_ids(rag_context),
+                           **({"topics": _topics} if _topics else {}))
+            if _reuse:
+                pass  # 직전 답에서 이미 걸러진 컨텍스트
+            elif prefer_single_hit and wants_depth:
+                rag_context = _rag_context_same_paper_all_chunks(rag_context)
+                _da_trace("rag_context same-paper merged (depth)", f"len={len(rag_context)}")
+            elif prefer_single_hit:
+                rag_context = _rag_context_first_hit_only(rag_context)
+                _da_trace("rag_context top-1 only", f"len={len(rag_context)}")
+            elif _list_on:
+                rag_context = _compact_list_blocks(_rag_context_top_n_hits(rag_context, n=LIST_MODE_TOP_K))
+                _da_trace("rag_context list mode (compact top-10)", f"len={len(rag_context)}")
+            else:
+                if _filter_first:
+                    _pool = rag_context
+                    rag_context, _rf_pre = filter_relevant(user_request, rag_context, RAG_ANSWER_MODEL)
+                    print(f"[DEBUG] DirectAnswer: 관련 문서 거르기(자르기 앞) = {_rf_pre}")
+                    if query_fill_active():  # 5편 이상이면 아무 호출 없이 그대로 돌아온다
+                        # 거른 결과가 5편 미만일 때만 표준 용어 검색 후보로 빈자리를 채운다 (RAG_QUERY_MERGE_FILL, 12-01 P3 3차)
+                        rag_context, _fill = _fill_empty_slots(
+                            user_request, rag_query, _pool, rag_context,
+                            lambda q: rag.search(q, top_k=top_k, session_context=_recent_ctx, wants_depth=wants_depth,
+                                                 name_query=user_request),
+                            RAG_ANSWER_MODEL, session_ctx=_recent_ctx)
+                        rag_trace.mark(chat_id, "query_fill", **_fill)
+                    # 5편이 안 되면 찾은 문서로 검색어를 다시 써 빈 칸을 채운다 (RAG_QUERY_REFORM, docs/experiments/query_reform_1105)
+                    if os.getenv("RAG_QUERY_REFORM", "0").strip() == "1":
+                        rag_trace.mark(chat_id, "select_first", filter=_rf_pre, ids=rag_trace.paper_ids(rag_context))
+                        rag_context, _reform = fill_slots(
+                            user_request, rag_query, _pool, rag_context, model=RAG_ANSWER_MODEL,
+                            search=lambda q: rag.search(q, top_k=top_k, session_context=_recent_ctx, wants_depth=wants_depth),
+                        )
+                        rag_trace.mark(chat_id, "reform", **_reform)
+                _pool_n = rec_pool_n()
+                _ordered = None
+                if _pool_n > 5 and judge_agg_active() and is_rec_or_method(user_request) and _RAG_HIT_SEP in rag_context:
+                    # 추천 · 방법 질문: 상위 N 편을 27B 로 먼저 판정해 5편 고르기 (RAG_REC_POOL, 7차 회신 §4)
+                    _pb = [b.strip() for b in rag_context.split(_RAG_HIT_SEP) if b.strip()][:_pool_n]
+                    _ordered = judge_pool_order(user_request, _pb, number_context_papers(_RAG_HIT_SEP.join(_pb))[0])
+                    rag_trace.mark(chat_id, "rec_pool", n=len(_pb), ok=_ordered is not None)
+                rag_context = _RAG_HIT_SEP.join(_ordered[:5]) if _ordered else _rag_context_top_n_hits(rag_context, n=5)
+                _da_trace("rag_context top-5 only", f"len={len(rag_context)}")
 
             rag_trace.mark(chat_id, "select", filter=_rf_pre, ids=rag_trace.paper_ids(rag_context))
             _da_trace("before session.get_last_assistant_response()", "")
