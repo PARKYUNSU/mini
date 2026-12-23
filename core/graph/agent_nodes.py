@@ -602,9 +602,12 @@ def _fill_empty_slots(question: str, rag_query: str, pool: str, kept: str, searc
     cand = [] if st == "없음" else blocks(ctx)
     if not cand:
         return kept, info
-    numbered, ids = number_context_papers(_RAG_HIT_SEP.join(cand))
-    labels = judge_docs(question, numbered)
-    info["labels"] = {ids.get(n, str(n)): v for n, v in (labels or {}).items()}
+    # 새 후보를 기준 문서와 한 묶음으로 판정하고 새 후보 라벨만 쓴다 — 새 후보끼리만 보면 27B 가 무관 논문을
+    # 부분으로 올렸다(12-09 J173 2603.20965: 새 후보 묶음 P · 기준 묶음 N). 기준 문서 라벨은 기준 판정 것(e406f3c)
+    numbered, ids = number_context_papers(_RAG_HIT_SEP.join(have + cand))
+    got = judge_docs(question, numbered)
+    labels = {n - len(have): v for n, v in (got or {}).items() if n > len(have)}
+    info["labels"] = {ids.get(n + len(have), str(n)): v for n, v in labels.items()}
     if not labels:
         return kept, info
     add = [cand[n - 1] for n in sorted(labels) if labels[n] in ("D", "P") and 1 <= n <= len(cand)][:want - len(have)]

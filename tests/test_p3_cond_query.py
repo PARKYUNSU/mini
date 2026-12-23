@@ -61,12 +61,16 @@ def test_fill_empty_slots(monkeypatch):
     blk = lambda p: f"[논문 ID: {p}]\n[{p}] t{p}\n[초록] x"
     monkeypatch.setattr(an, "_extract_english_rag_query_base", lambda q, c="", std=None: "std query")
     monkeypatch.setattr(rf, "filter_relevant", lambda q, ctx, m: (ctx, "3→3"))
-    monkeypatch.setattr(dj, "judge_docs", lambda q, ctx: {1: "N", 2: "P", 3: "D"})
+    seen = []
+    # 기준 2편 + 새 후보 3편을 한 묶음으로 판정 — 기준 문서 라벨(1 · 2)은 버리고 새 후보(3~5)만 쓴다
+    monkeypatch.setattr(dj, "judge_docs", lambda q, ctx: seen.append(ctx) or {1: "D", 2: "D", 3: "N", 4: "P", 5: "D"})
     pool = S.join(blk(p) for p in ("2401.00001", "2401.00002", "2401.00003"))
     kept = S.join(blk(p) for p in ("2401.00001", "2401.00002"))
     search = lambda q: S.join(blk(p) for p in ("2401.00003", "2401.00007", "2401.00008", "2401.00009"))
     out, info = an._fill_empty_slots("q", "orig", pool, kept, search, "m", want=3)
     assert info["new"] == ["2401.00007", "2401.00008", "2401.00009"] and info["added"] == ["2401.00008"]  # N 빼고 빈자리 1
     assert out.startswith(kept) and "2401.00007" not in out
+    assert all(p in seen[0] for p in ("2401.00001", "2401.00002", "2401.00009"))
+    assert set(info["labels"]) == {"2401.00007", "2401.00008", "2401.00009"} and info["labels"]["2401.00007"] == "N"
     full = S.join(blk(p) for p in ("2401.00001", "2401.00002", "2401.00003"))
     assert an._fill_empty_slots("q", "orig", pool, full, search, "m", want=3) == (full, {"n": 3})  # 찬 문항은 그대로
