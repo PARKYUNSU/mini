@@ -34,7 +34,8 @@ from apps.telegram_bot.agent_debate_telegram import (
     start_llm_debate_telegram_process,
     stop_llm_debate_telegram_process,
 )
-from core.rag.agent_chroma_rag import list_stored_papers_text, warmup_chroma_rag
+from apps.telegram_bot.paper_list_light import send_paper_list
+from core.rag.agent_chroma_rag import warmup_chroma_rag
 from core.config.agent_config import (
     BACKFILL_LOG_PATH,
     CHECKPOINT_DB_PATH,
@@ -75,7 +76,6 @@ from core.llm.agent_vision import download_photo_to_base64 as _download_photo_to
 # HITL 전역은 agent_hitl_state (단일 프로세스 모드)
 _AGENT_BOT_LOCK_FD_HOLDER: list = []
 
-_TELEGRAM_MSG_SOFT_LIMIT = 3800
 
 
 def _should_notify_auto_cancel(new_text: str) -> bool:
@@ -98,43 +98,6 @@ def _telegram_slash_command_token(text: str) -> str:
     if not t:
         return ""
     return t.split()[0].lower()
-
-
-def _split_telegram_chunks(text: str, limit: int = _TELEGRAM_MSG_SOFT_LIMIT) -> list[str]:
-    """텔레그램 한 메시지 상한(4096) 여유를 두고 줄 단위로 분할."""
-    text = (text or "").strip()
-    if not text:
-        return ["(내용 없음)"]
-    if len(text) <= limit:
-        return [text]
-    lines = text.split("\n")
-    chunks: list[str] = []
-    cur: list[str] = []
-    cur_len = 0
-    for line in lines:
-        add_len = len(line) + (1 if cur else 0)
-        if cur and cur_len + add_len > limit:
-            chunks.append("\n".join(cur))
-            cur = [line]
-            cur_len = len(line)
-        else:
-            if cur:
-                cur_len += 1
-            cur.append(line)
-            cur_len += len(line)
-    if cur:
-        chunks.append("\n".join(cur))
-    # 한 줄이 limit 초과인 경우(극단적 긴 제목 등)
-    out: list[str] = []
-    for c in chunks:
-        if len(c) <= limit:
-            out.append(c)
-            continue
-        start = 0
-        while start < len(c):
-            out.append(c[start : start + limit])
-            start += limit
-    return out
 
 
 # ============ 단일 인스턴스 (Telegram 409 getUpdates 충돌 방지) ============
@@ -355,28 +318,15 @@ def main():
 
     @bot.message_handler(commands=["papers", "paperlist", "논문목록"])
     def on_papers(message):
-        """저장 큐(crawled_papers.jsonl) 기준 논문 ID·제목 목록"""
+        """저장 논문 수 · 최신 10편 · 전체 목록 파일"""
         chat_id = str(message.chat.id)
         if chat_id not in allowed_ids:
             bot.reply_to(message, "접근 권한이 없는 사용자입니다.")
             return
         try:
             print(f"[papers] 요청 chat_id={chat_id} 처리 시작", flush=True)
-            body = list_stored_papers_text()
-            header = "📚 저장된 논문 (raw_data_queue/crawled_papers.jsonl)\n\n"
-            full = header + body
-            chunks = _split_telegram_chunks(full)
-            total = len(chunks)
-            for i, chunk in enumerate(chunks):
-                prefix = f"({i + 1}/{total})\n" if total > 1 else ""
-                payload = prefix + chunk
-                if i == 0:
-                    bot.reply_to(message, payload)
-                else:
-                    bot.send_message(chat_id, payload)
-                if i < total - 1:
-                    time.sleep(0.35)
-            print(f"[papers] 완료 chat_id={chat_id} chunks={total}", flush=True)
+            send_paper_list(bot, message)
+            print(f"[papers] 완료 chat_id={chat_id}", flush=True)
         except Exception as e:
             print(f"[papers] 오류: {e}\n{traceback.format_exc()}", flush=True)
             try:
