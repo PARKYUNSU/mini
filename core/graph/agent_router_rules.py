@@ -587,15 +587,23 @@ _TOPIC_MIN_CONTENT_CHARS = 5
 
 
 _ARXIV_ID = re.compile(r"(?<![\d.])\d{2}(?:0[1-9]|1[0-2])\.\d{4,5}(?!\d)")
+# 'DB 에 있는지'만 잡는다. "db에 있는 논문의 한계는" 같은 꾸미는 말과 "데이터를 어떻게 수집했는지" 같은 내용 질문은 뺀다
+_IS_THERE = r"(?:있|없)(?!는(?!지|가))"
+_IN_DB_RE = re.compile(
+    r"(?:(?<![a-z])db|디비|데이터베이스)(?:에는|에도|에|엔)?\s*(?:이\s*)?(?:논문\s*)?(?:이\s*)?"
+    rf"(?:(?:들어\s*(?:와\s*|가\s*)?|(?:저장|수집)\s*(?:돼|되어)\s*)?{_IS_THERE}|들어[왔갔]|존재하?(?:는지|나|해)|(?:저장|수집)\s*(?:됐|되었))"
+    rf"|(?:^|논문|이거|이건)\s*(?:이\s*)?(?:저장|수집)\s*(?:돼|되어)\s*{_IS_THERE}"
+)
+_SCHEDULE_ADD_WORDS = ("매일", "매주", "매월", "정기적으로", "예약", "알람", "리마인더")
 
 
 def asks_paper_in_db(user_request: str) -> bool:
     """arXiv 번호·링크를 주고 우리 DB 에 있는지 묻는가. 요약·비교 같은 내용 질문은 아니다."""
     text = _req_lower_for_ascii_greeting_scan(user_request.lower())  # 링크 속 글자는 의도로 안 본다
+    text = re.sub(_ARXIV_ID.pattern + r"(?:v\d+)?", " ", text).strip()
     return bool(
         _ARXIV_ID.search(user_request)
-        and re.search(r"\bdb|디비|데이터베이스|저장|수집", text)
-        and re.search(r"있|없|확인|존재|들어", text)
+        and _IN_DB_RE.search(text)
         and not re.search(r"요약|설명|비교|정리|추천|찾아|코드|파이썬", text)
     )
 
@@ -609,7 +617,14 @@ def match_whitelisted_tool(
 ) -> Optional[str]:
     """B 경로 화이트리스트: 목적이 명확히 일치하는 도구만 반환."""
     # 폼 규칙("확인해 줘" · "뭐 있어")과 링크 → planner 규칙보다 먼저 본다 (12-23 J176: 코드 생성으로 새서 실패)
-    if asks_paper_in_db(user_request) and (agent_tools_dir / "paper_in_db.py").exists():
+    # 예약 등록 · JOB 수정 문장은 아래 예약 규칙에 맡긴다
+    schedules = not is_scheduled and any(w in user_request for w in _SCHEDULE_ADD_WORDS)
+    if (
+        asks_paper_in_db(user_request)
+        and not schedules
+        and "job-" not in req_lower
+        and (agent_tools_dir / "paper_in_db.py").exists()
+    ):
         return "paper_in_db"
 
     has_url = bool(re.search(r"https?://\S+", user_request))
@@ -661,9 +676,7 @@ def match_whitelisted_tool(
             return "schedule_list_jobs"
 
     # 크론 실행 시 user_request에 붙는 접미사에 "예약" 등이 포함되어 schedule_add_job으로 오인되면 안 됨.
-    if not is_scheduled and any(
-        kw in user_request for kw in ("매일", "매주", "매월", "정기적으로", "예약", "알람", "리마인더")
-    ):
+    if schedules:
         tool = agent_tools_dir / "schedule_add_job.py"
         if tool.exists():
             return "schedule_add_job"

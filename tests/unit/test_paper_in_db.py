@@ -24,6 +24,10 @@ def _tool(msg: str) -> str | None:
     "https://arxiv.org/pdf/2612.25603\n\n이거 논문 우리 db에 있는지 확인해줘",
     "https://arxiv.org/abs/2612.25603v2 DB에 있어? 확인해 줘",
     "2511.05991 우리 디비에 들어 있나?",
+    "우리db에 2511.05991v2 있어?",
+    "2511.05991 이 논문 저장돼 있어?",
+    "2511.05991 db에 수집됐는지 확인해줘",
+    "2511.05991 DB에 논문이 존재하는지 봐줘",
 ])
 def test_routes_to_paper_in_db(msg):
     assert _tool(msg) == "paper_in_db"
@@ -35,9 +39,23 @@ def test_routes_to_paper_in_db(msg):
     "https://example.com/db 이 페이지에 뭐가 있는지 확인해줘",
     "https://example.com/arxiv-db/2612.25603 이거 읽을 수 있어?",
     "우리 db에 RAG 논문 있어?",
+    # 내용 질문 (12-24 검토: '수집' · '데이터베이스' 낱말만으로 가로챘다)
+    "2511.05991 저자가 데이터를 어떻게 수집했는지 확인해줘",
+    "2511.05991 의 데이터 수집 방법에 한계가 있어?",
+    "2511.05991 에서 쓴 데이터베이스는 뭐가 있어?",
+    "2511.05991 에서 데이터가 어디에 저장돼 있어?",
+    "db에 있는 2511.05991 논문 한계가 뭐야?",
+    "edit JOB-AB12 prompt 2511.05991 db에 있는지 확인해줘",
 ])
 def test_other_requests_keep_their_route(msg):
     assert _tool(msg) != "paper_in_db"
+
+
+def test_schedule_request_is_registered_not_answered_once():
+    msg = "매일 9시에 2511.05991 db에 있는지 확인해줘"
+    assert _tool(msg) == "schedule_add_job"
+    out = router_step1_hard_rules(msg, msg.lower(), "x", _DEPS, is_scheduled=True) or {}
+    assert out.get("used_tool_name") == "paper_in_db"
 
 
 class _Col:
