@@ -132,5 +132,5 @@ def test_web_item_html_escapes_and_links():
                          "내용": {"type": "rich_text", "rich_text": [{"plain_text": "신청: https://bit.ly/x"}]}}}
     item = bulletin.web_item(date(2026, 12, 20), [ad], [])
     assert item["slug"] == "2026-12-20" and item["title"] == "12/20 주보"
-    assert "<h3>1. A&lt;B</h3>" in item["html"]
+    assert "<strong>1. A&lt;B</strong>" in item["html"]
     assert '<a href="https://bit.ly/x">https://bit.ly/x</a>' in item["html"]
