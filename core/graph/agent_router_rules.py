@@ -586,6 +586,20 @@ _INVENTORY_FILLER_RE = re.compile(
 _TOPIC_MIN_CONTENT_CHARS = 5
 
 
+_ARXIV_ID = re.compile(r"(?<![\d.])\d{2}(?:0[1-9]|1[0-2])\.\d{4,5}(?!\d)")
+
+
+def asks_paper_in_db(user_request: str) -> bool:
+    """arXiv 번호·링크를 주고 우리 DB 에 있는지 묻는가. 요약·비교 같은 내용 질문은 아니다."""
+    text = _req_lower_for_ascii_greeting_scan(user_request.lower())  # 링크 속 글자는 의도로 안 본다
+    return bool(
+        _ARXIV_ID.search(user_request)
+        and re.search(r"\bdb|디비|데이터베이스|저장|수집", text)
+        and re.search(r"있|없|확인|존재|들어", text)
+        and not re.search(r"요약|설명|비교|정리|추천|찾아|코드|파이썬", text)
+    )
+
+
 def match_whitelisted_tool(
     user_request: str,
     req_lower: str,
@@ -594,6 +608,10 @@ def match_whitelisted_tool(
     is_scheduled: bool = False,
 ) -> Optional[str]:
     """B 경로 화이트리스트: 목적이 명확히 일치하는 도구만 반환."""
+    # 폼 규칙("확인해 줘" · "뭐 있어")과 링크 → planner 규칙보다 먼저 본다 (12-23 J176: 코드 생성으로 새서 실패)
+    if asks_paper_in_db(user_request) and (agent_tools_dir / "paper_in_db.py").exists():
+        return "paper_in_db"
+
     has_url = bool(re.search(r"https?://\S+", user_request))
 
     form_write_keywords = ("입력해", "기입해", "입력해 줘", "기입해 줘", "기입해 봐", "입력해 봐", "써 봐", "넣어")
