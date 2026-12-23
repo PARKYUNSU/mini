@@ -151,6 +151,13 @@ class BM25Searcher:
             flush=True,
         )
 
+    def list_papers(self) -> list[dict]:
+        """색인된 논문 전부 [{paper_id, title, abstract}, ...] (버전 뺀 ID, 중복 없음)."""
+        with self._lock:
+            if not self._loaded:
+                self._load()
+        return self._papers
+
     def search(self, query: str, top_k: int = 10) -> list[dict]:
         """BM25 검색. Returns list of {paper_id, title, score, rank}.
 
