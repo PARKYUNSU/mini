@@ -4,6 +4,7 @@
   마감(주일 0시에서 ``CHURCH_BULLETIN_DEADLINE_HOURS`` 시간 전, 기본 24 = 금요일 23:59 까지) 뒤에 들어온 신청은 다음 주로 밀립니다.
 - 주보 DB ``NOTION_BULLETIN_DB_ID``: 주일마다 한 줄을 만들고 빈 칸만 채웁니다(사람이 쓴 칸은 덮지 않음).
   헌금 ← 특송 DB 팀 · 성경 · 설교 제목 ← '자막 원고' 칸에 올린 HWP.
+- 썸네일: '설교 제목' · '성경' 이 차면 그려서 '썸네일' 칸에(노란 글자는 '강조어' 칸, 비면 마지막 단어). 제목이 바뀌면 다시 만듭니다.
 - 주보 페이지 맨 위 ``[자동 주보]`` 상자: 마감 · 건수 · HWP 칸 순서대로 붙여 넣을 복사용 글. 바뀌었을 때만 다시 만듭니다.
 """
 from __future__ import annotations
@@ -16,7 +17,7 @@ import urllib.parse
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
 
-from . import hwp, notion, roster, sermon, special
+from . import hwp, notion, roster, sermon, special, thumb
 
 KST = timezone(timedelta(hours=9))
 MARK = "[자동 주보] "
@@ -269,6 +270,23 @@ def ensure_qr(page) -> bool:
     segno.make(link, error="m").save(buf, kind="png", scale=12, border=2)
     fid = _upload_png(name, buf.getvalue())
     notion.call("PATCH", f"/pages/{page['id']}", {"properties": {"QR": {"files": [
+        {"type": "file_upload", "file_upload": {"id": fid}, "name": name}]}}})
+    return True
+
+
+def ensure_thumb(day: date) -> bool:
+    """그 주 주보의 '썸네일' 칸에 설교 썸네일. 사람이 직접 올린 그림이 있으면 두고, 만들었으면 True."""
+    page = row(day)
+    t = lambda k: special._txt(page, k)  # noqa: E731
+    if "썸네일" not in page["properties"] or not (t("설교 제목") and t("성경")):
+        return False
+    args = (day, t("설교 제목"), t("성경"), t("설교"), t("강조어"))
+    name = thumb.name(*args)
+    old = [f.get("name") or "" for f in page["properties"]["썸네일"]["files"]]
+    if name in old or any(not x.startswith("썸네일-") for x in old):
+        return False
+    fid = _upload_png(name, thumb.render(*args))
+    notion.call("PATCH", f"/pages/{page['id']}", {"properties": {"썸네일": {"files": [
         {"type": "file_upload", "file_upload": {"id": fid}, "name": name}]}}})
     return True
 

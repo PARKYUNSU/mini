@@ -134,3 +134,40 @@ def test_web_item_html_escapes_and_links():
     assert item["slug"] == "2026-12-20" and item["title"] == "12/20 주보"
     assert "<strong>1. A&lt;B</strong>" in item["html"]
     assert '<a href="https://bit.ly/x">https://bit.ly/x</a>' in item["html"]
+
+
+def test_thumb_split_and_accent():
+    from apps.church_lyrics import thumb
+    assert thumb.split("꿈꾸던 어른이 되었나요?") == ["꿈꾸던 어른이", "되었나요?"]
+    assert thumb.split("새로운\n한 해") == ["새로운", "한 해"] and thumb.split("은혜") == ["은혜"]
+    cut = lambda t, a="": t[slice(*thumb.accent_span(t, a))]  # noqa: E731
+    assert cut("꿈꾸던 어른이 되었나요?") == "되었나요"
+    assert cut("사람들의 새로운 한 해", "한 해") == "한 해"
+    assert cut("사람들의 새로운 한 해", "없는 말") == "해"
+
+
+def test_ensure_thumb_only_when_needed(monkeypatch):
+    rt = lambda v: {"type": "rich_text", "rich_text": [{"plain_text": v}] if v else []}  # noqa: E731
+    files = {"type": "files", "files": []}
+    props = {"설교 제목": rt("은혜"), "성경": rt(""), "설교": rt("유성현 목사"), "강조어": rt(""), "썸네일": files}
+    sent = []
+    monkeypatch.setattr(bulletin, "row", lambda day: {"id": "p", "properties": props})
+    monkeypatch.setattr(bulletin, "_upload_png", lambda name, data: "fid")
+    monkeypatch.setattr(bulletin.thumb, "render", lambda *a: b"png")
+    monkeypatch.setattr(bulletin.notion, "call", lambda m, p, body: sent.append(body["properties"]["썸네일"]["files"][0]["name"]))
+    assert not bulletin.ensure_thumb(SUN)            # 성경이 비면 안 만듦
+    props["성경"] = rt("시편 23:1-6")
+    assert bulletin.ensure_thumb(SUN)
+    files["files"] = [{"name": sent[-1]}]
+    assert not bulletin.ensure_thumb(SUN)            # 같은 내용이면 그대로
+    props["강조어"] = rt("은")
+    assert bulletin.ensure_thumb(SUN) and sent[-1] != sent[0]  # 바뀌면 다시
+    files["files"] = [{"name": "직접 만든 것.png"}]
+    assert not bulletin.ensure_thumb(SUN) and len(sent) == 2   # 사람이 올린 그림은 안 덮음
+
+
+def test_thumb_render_fits_notion_limit():
+    pytest.importorskip("PIL")
+    from apps.church_lyrics import thumb
+    png = thumb.render(SUN, "하나님 나라를 먼저 구하는 사람들의 아주 길고 긴 새로운 한 해", "시편 23:1-6", "유성현 목사", "한 해")
+    assert png[:4] == b"\x89PNG" and len(png) < 5 * 1024 * 1024

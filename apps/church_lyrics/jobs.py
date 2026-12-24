@@ -7,7 +7,7 @@
   python -m apps.church_lyrics roster-open         # 마지막 주일: 다음 달 '사역 일정' 줄 만들고 알림
   python -m apps.church_lyrics roster-make [--month YYYY-MM] [--dry-run]  # 그 주 목요일: 빈 자리 배정
   python -m apps.church_lyrics church-chats       # 교회 봇이 들어간 텔레그램 그룹 id 찾기
-  python -m apps.church_lyrics bulletin           # 주보: 광고 신청(마감까지) · 빈 칸 채우기 · 복사용 글 (매시 harvest 에 포함)
+  python -m apps.church_lyrics bulletin           # 주보: 광고 신청(마감까지) · 빈 칸 채우기 · 복사용 글 · 썸네일 (매시 harvest 에 포함)
   python -m apps.church_lyrics sermon 본문_자막.hwp [--preacher 이름]  # 설교 본문 자막 슬라이드 글자 출력
 
 종료 코드: 0 정상 · 1 주일 페이지/'02 찬양' 제목 없음 · 2 콘티가 아직 비어 있음(스케줄러가 2시간 뒤 재시도)
@@ -345,7 +345,9 @@ def bulletin_job(pages=None) -> int:
         bulletin.show_hub(hub, day)
         bulletin.alert_due(day)
         bulletin.alert_new()
-    except notion.NotionError as e:
+        if bulletin.ensure_thumb(day):  # 맨 끝: 그림이 실패해도 위 일은 끝난 상태로
+            print("썸네일 반영:", day_s)
+    except (notion.NotionError, OSError, ImportError) as e:  # OSError: 파일 올리기 · 글꼴, ImportError: Pillow 없음
         print("주보 실패:", str(e)[:200])
         return 1
     return 0
